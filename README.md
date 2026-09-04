@@ -21,7 +21,7 @@ When no rule matches, the existing decimal-rounding preference is used. Missing 
 # Changelog
 v1.105 Brings back Options page and allows teachers to choose what to paste for **missing** Canvas assignments. On the **Options** screen you can select one of three choices for how to handle missing/zero scores from Canvas:
 * Comment -- Erases existing mark and enters "Mi !ex"
-* Score -- Enters either "N !ex" or "R !ex" (historical v1.105 behavior; removed in v1.210)
+* Score -- Enters either "N !ex" or "R !ex" (historical v1.105 behavior; removed in v1.211)
 * Skip -- Does not paste anything into the cell (if you fill down scores first the paste will ignore students with **missing** or **0** in Canvas)
 
 v1.104 updates popup providing a table showing all rubric scores, points, missing, late, and excused values available for paste. This is intended to help teachers understand what will be pasted and speed up any troubleshooting if a paste does not go as intended. If the extension doesn't seem to be working for you this table might help with determining if properly formatted **rubric scores** exist for students on a given assignment in Canvas.

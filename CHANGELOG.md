@@ -4,7 +4,7 @@ User-facing release notes reconstructed from manifest history in this repo.
 
 Versions `1.206` and `1.207` do not appear in git history.
 
-## 1.210 - 2026-09-04
+## 1.211 - 2026-09-04
 
 - Removed the legacy BLT name detection and R/G/CI score conversion.
 - Added ordered, configurable Canvas outcome conversion rules with starts-with, contains, ends-with, and exact matching.
