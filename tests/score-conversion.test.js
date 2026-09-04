@@ -18,17 +18,18 @@ function score(value, outcomeName = 'SEC.SFS.COLLABORATION', settings = snapshot
 
 test('default BSD rule has exact E/G/P/I boundaries including numeric zero', () => {
     let defaultRule = scoreConversion.getDefaultConfig().rules[0]
+    assert.equal(defaultRule.label, 'BSD Skills for Success Grading Conversions')
     assert.deepEqual(defaultRule.conversion.bands, [
-        { upperInclusive: 1.9, output: 'E' },
-        { upperInclusive: 2.9, output: 'G' },
-        { upperInclusive: 3.9, output: 'P' },
+        { upperInclusive: 1, output: 'E' },
+        { upperInclusive: 2, output: 'G' },
+        { upperInclusive: 3, output: 'P' },
         { upperInclusive: 4, output: 'I' }
     ])
     assert.equal(defaultRule.conversion.otherwise, 'I')
 
     const cases = [
-        [-10, 'E'], [0, 'E'], [1.9, 'E'], [1.9001, 'G'], [2.9, 'G'],
-        [2.9001, 'P'], [3.9, 'P'], [3.9001, 'I'], [4, 'I'], [10, 'I']
+        [-10, 'E'], [0, 'E'], [1, 'E'], [1.0001, 'G'], [2, 'G'],
+        [2.0001, 'P'], [3, 'P'], [3.0001, 'I'], [4, 'I'], [10, 'I']
     ]
     cases.forEach(([input, expected]) => {
         let result = score(input)
@@ -105,7 +106,7 @@ test('missing and status precedence are deterministic', () => {
 })
 
 test('late markers are applied after every default discrete conversion', () => {
-    const cases = [[1.9, 'E'], [2.9, 'G'], [3.9, 'P'], [4, 'I']]
+    const cases = [[1, 'E'], [2, 'G'], [3, 'P'], [4, 'I']]
     cases.forEach(([input, output]) => {
         assert.equal(score(input, 'SEC.SFS', snapshot(), { late: true }).value, `${output} la !ex`)
     })
@@ -260,7 +261,7 @@ test('unsafe text and invalid thresholds are rejected', () => {
     base.rules[0].conversion.bands[1].upperInclusive = 1
     assert.equal(scoreConversion.validateConfig(base).ok, false)
     base = scoreConversion.getDefaultConfig()
-    base.rules[0].conversion.bands[0].upperExclusive = 1.9
+    base.rules[0].conversion.bands[0].upperExclusive = 1
     assert.equal(scoreConversion.validateConfig(base).ok, false)
     base = scoreConversion.getDefaultConfig()
     delete base.rules[0].conversion.bands[0].upperInclusive
@@ -324,7 +325,7 @@ test('operation snapshots retain conversion behavior through message-style seria
     let original = snapshot()
     let received = JSON.parse(JSON.stringify(original))
     assert.deepEqual(received, original)
-    assert.equal(scoreConversion.formatScoreRecord({ score: 3.5 }, 'SEC.SFS.TEST', received).value, 'P ! !ex')
+    assert.equal(scoreConversion.formatScoreRecord({ score: 3.5 }, 'SEC.SFS.TEST', received).value, 'I ! !ex')
 })
 
 test('configuration size guard protects sync storage', () => {

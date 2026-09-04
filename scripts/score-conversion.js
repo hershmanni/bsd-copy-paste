@@ -25,7 +25,7 @@
         rules: [
             {
                 id: 'bsd-sec-sfs-default',
-                label: 'BSD SEC.SFS proficiency scale',
+                label: 'BSD Skills for Success Grading Conversions',
                 enabled: true,
                 match: {
                     operator: 'starts_with',
@@ -34,9 +34,9 @@
                 conversion: {
                     type: 'continuous_to_discrete_text',
                     bands: [
-                        { upperInclusive: 1.9, output: 'E' },
-                        { upperInclusive: 2.9, output: 'G' },
-                        { upperInclusive: 3.9, output: 'P' },
+                        { upperInclusive: 1, output: 'E' },
+                        { upperInclusive: 2, output: 'G' },
+                        { upperInclusive: 3, output: 'P' },
                         { upperInclusive: 4, output: 'I' }
                     ],
                     otherwise: 'I'

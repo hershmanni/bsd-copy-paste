@@ -62,7 +62,7 @@ Store one versioned object under `scoreConversionConfig` in `chrome.storage.sync
   "rules": [
     {
       "id": "bsd-sec-sfs-default",
-      "label": "BSD SEC.SFS proficiency scale",
+      "label": "BSD Skills for Success Grading Conversions",
       "enabled": true,
       "match": {
         "operator": "starts_with",
@@ -71,9 +71,9 @@ Store one versioned object under `scoreConversionConfig` in `chrome.storage.sync
       "conversion": {
         "type": "continuous_to_discrete_text",
         "bands": [
-          { "upperInclusive": 1.9, "output": "E" },
-          { "upperInclusive": 2.9, "output": "G" },
-          { "upperInclusive": 3.9, "output": "P" },
+          { "upperInclusive": 1, "output": "E" },
+          { "upperInclusive": 2, "output": "G" },
+          { "upperInclusive": 3, "output": "P" },
           { "upperInclusive": 4, "output": "I" }
         ],
         "otherwise": "I"
@@ -207,7 +207,7 @@ Create and validate one immutable operation snapshot containing `schemaVersion`,
 Use Node’s built-in test runner against the pure shared module, avoiding a new framework unless later needed.
 
 1. Matcher tests: all four operators, case/trim behavior, disabled rules, ordered first-match precedence, overlapping/shadowed rules, empty rules, and no match.
-2. BSD default boundaries: negative, `0`, `1.9`, just above `1.9`, `2.9`, just above `2.9`, `3.9`, just above `3.9`, `4`, and values above 4; expected results are respectively `E`, `E`, `E`, `G`, `G`, `P`, `P`, `I`, `I`, and `I` when the record is not Canvas-missing. The stored default retains the user-authored `≤4 → I` band even though its output matches the final otherwise value.
+2. BSD default boundaries: negative, `0`, `1`, just above `1`, `2`, just above `2`, `3`, just above `3`, `4`, and values above 4; expected results are respectively `E`, `E`, `E`, `G`, `G`, `P`, `P`, `I`, `I`, and `I` when the record is not Canvas-missing. The stored default retains the user-authored `≤4 → I` band even though its output matches the final otherwise value.
 3. Missing/status tests: blank, absent submission, absent selected criterion within a nonempty assessment, Canvas-missing with a numeric value, exact zero under a configured rule, `0.4` through unmatched fallback, excused precedence, and late suffixes for E/G/P/I.
 4. Parsing tests: numeric values/strings, whitespace, signs, `.75`, and rejection of null, booleans, objects, arrays, exponents, `NaN`, and infinities.
 5. Rescale tests: endpoints, midpoint, inverted destination range, clamped low/high values, unclamped extrapolation, precision, trailing zeroes, negative zero, and invalid/equal ranges.
