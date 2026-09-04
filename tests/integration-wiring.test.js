@@ -100,6 +100,8 @@ test('Settings supports reordering rules and their individual thresholds', () =>
     assert.ok(settingsScript.includes("placeholder: 'band-sort-placeholder'"))
     assert.ok(settingsScript.includes('refreshBandOrderMetadata(list)'))
     assert.ok(settingsScript.includes("event.key !== 'ArrowUp' && event.key !== 'ArrowDown'"))
+    assert.ok(settingsScript.includes('class="band-comparison"'))
+    assert.ok(settingsScript.includes("? 'upperInclusive'"))
     assert.ok(settingsStyles.includes('.band-drag-handle'))
     assert.ok(settingsStyles.includes('.band-sort-placeholder'))
 })

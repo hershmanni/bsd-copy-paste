@@ -40,6 +40,14 @@ function defaultConversion(type) {
     }
 }
 
+function getDiscreteBandBoundary(band) {
+    let source = band && typeof band === 'object' ? band : {}
+    if (Object.prototype.hasOwnProperty.call(source, 'upperInclusive')) {
+        return { comparison: 'inclusive', value: source.upperInclusive }
+    }
+    return { comparison: 'exclusive', value: source.upperExclusive }
+}
+
 function defaultRule() {
     return {
         id: uniqueRuleId(),
@@ -105,16 +113,23 @@ function renderDiscreteEditor(conversion) {
     let isText = conversion.type === 'continuous_to_discrete_text'
     let outputType = isText ? 'text' : 'number'
     let bands = Array.isArray(conversion.bands) ? conversion.bands : []
-    let bandHtml = bands.map((band, bandIndex) => `
-        <div class="band-row" data-band-index="${bandIndex}">
-            <button type="button" class="band-drag-handle" aria-label="Reorder threshold; drag or use Up and Down arrow keys" title="Drag to reorder, or use the Up and Down arrow keys"><span aria-hidden="true">⋮⋮</span></button>
-            <span class="band-description">Canvas score &lt;</span>
-            <input class="band-upper" type="number" step="any" aria-label="Exclusive upper bound" value="${escapeHtml(band.upperExclusive)}">
-            <span>paste</span>
-            <input class="band-output" type="${outputType}" step="any" aria-label="Band output" value="${escapeHtml(band.output)}">
-            <button type="button" class="remove-band danger">Remove band</button>
-        </div>
-    `).join('')
+    let bandHtml = bands.map((band, bandIndex) => {
+        let boundary = getDiscreteBandBoundary(band)
+        return `
+            <div class="band-row" data-band-index="${bandIndex}">
+                <button type="button" class="band-drag-handle" aria-label="Reorder threshold; drag or use Up and Down arrow keys" title="Drag to reorder, or use the Up and Down arrow keys"><span aria-hidden="true">⋮⋮</span></button>
+                <span class="band-description">Canvas score</span>
+                <select class="band-comparison" aria-label="Threshold comparison">
+                    <option value="exclusive"${boundary.comparison === 'exclusive' ? ' selected' : ''}>&lt;</option>
+                    <option value="inclusive"${boundary.comparison === 'inclusive' ? ' selected' : ''}>&le;</option>
+                </select>
+                <input class="band-upper" type="number" step="any" aria-label="Upper threshold" value="${escapeHtml(boundary.value)}">
+                <span>paste</span>
+                <input class="band-output" type="${outputType}" step="any" aria-label="Band output" value="${escapeHtml(band.output)}">
+                <button type="button" class="remove-band danger">Remove band</button>
+            </div>
+        `
+    }).join('')
     return `
         <div class="bands-list">${bandHtml}</div>
         <button type="button" class="add-band">Add threshold</button>
@@ -123,7 +138,7 @@ function renderDiscreteEditor(conversion) {
             <span>paste</span>
             <input class="otherwise-output" type="${outputType}" step="any" aria-label="Otherwise output" value="${escapeHtml(conversion.otherwise)}">
         </div>
-        <p class="options-help">Drag a threshold by its grip to reorder it, or focus the grip and use the Up and Down arrow keys. Thresholds must increase from top to bottom. A score equal to a threshold continues to the next row.</p>
+        <p class="options-help">Drag a threshold by its grip to reorder it, or focus the grip and use the Up and Down arrow keys. Thresholds must increase from top to bottom. Choose &lt; to send an equal score to the next row, or &le; to include it in the current row.</p>
     `
 }
 
@@ -170,13 +185,17 @@ function renderRules() {
 function updateBandDescriptions() {
     $('#rules-list .rule-card').each((_, cardElement) => {
         let previousBound = ''
+        let previousComparison = 'exclusive'
         $(cardElement).find('.band-row[data-band-index]').each((__, bandElement) => {
             let band = $(bandElement)
             let description = previousBound
-                ? `${previousBound} ≤ Canvas score <`
-                : 'Canvas score <'
+                ? previousComparison === 'inclusive'
+                    ? `${previousBound} < Canvas score`
+                    : `${previousBound} ≤ Canvas score`
+                : 'Canvas score'
             band.find('.band-description').text(description)
             previousBound = String(band.find('.band-upper').val() || '').trim()
+            previousComparison = String(band.find('.band-comparison').val() || 'exclusive')
         })
     })
 }
@@ -203,8 +222,11 @@ function syncDraftFromDom() {
             let bands = []
             card.find('.band-row[data-band-index]').each((__, bandElement) => {
                 let band = $(bandElement)
+                let boundaryKey = band.find('.band-comparison').val() === 'inclusive'
+                    ? 'upperInclusive'
+                    : 'upperExclusive'
                 bands.push({
-                    upperExclusive: band.find('.band-upper').val(),
+                    [boundaryKey]: band.find('.band-upper').val(),
                     output: band.find('.band-output').val()
                 })
             })
@@ -438,9 +460,11 @@ function wireRuleEvents() {
             return
         }
         let previous = conversion.bands[conversion.bands.length - 1]
-        let parsed = previous ? Number(previous.upperExclusive) : 0
+        let previousBoundary = getDiscreteBandBoundary(previous)
+        let parsed = previous ? Number(previousBoundary.value) : 0
+        let boundaryKey = previousBoundary.comparison === 'inclusive' ? 'upperInclusive' : 'upperExclusive'
         conversion.bands.push({
-            upperExclusive: Number.isFinite(parsed) ? parsed + 1 : 1,
+            [boundaryKey]: Number.isFinite(parsed) ? parsed + 1 : 1,
             output: conversion.type === 'continuous_to_discrete_text' ? 'VALUE' : 1
         })
         renderRules()

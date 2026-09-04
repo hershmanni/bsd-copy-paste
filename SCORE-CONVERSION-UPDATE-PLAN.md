@@ -54,11 +54,11 @@ Additional findings:
 
 ## Configuration model
 
-Store one versioned object under `scoreConversionConfig` in `chrome.storage.sync`. A representative version 1 value is:
+Store one versioned object under `scoreConversionConfig` in `chrome.storage.sync`. A representative version 2 value is:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "rules": [
     {
       "id": "bsd-sec-sfs-default",
@@ -71,9 +71,10 @@ Store one versioned object under `scoreConversionConfig` in `chrome.storage.sync
       "conversion": {
         "type": "continuous_to_discrete_text",
         "bands": [
-          { "upperExclusive": 2, "output": "E" },
-          { "upperExclusive": 3, "output": "G" },
-          { "upperExclusive": 4, "output": "P" }
+          { "upperInclusive": 1.9, "output": "E" },
+          { "upperInclusive": 2.9, "output": "G" },
+          { "upperInclusive": 3.9, "output": "P" },
+          { "upperInclusive": 4, "output": "I" }
         ],
         "otherwise": "I"
       }
@@ -85,6 +86,7 @@ Store one versioned object under `scoreConversionConfig` in `chrome.storage.sync
 The storage semantics must distinguish these states:
 
 - Missing key: use the BSD default in memory and show it in Options. Saving Options persists it.
+- Valid version 1 configurations: retain their exclusive-bound behavior and normalize them to version 2 in memory.
 - Valid saved empty `rules` array: honor it as “no configured conversions”; do not recreate the default.
 - Invalid object or unsupported newer schema version: block preview and paste with a visible configuration error. Do not silently use the BSD default or ordinary rounding, and do not overwrite the stored value.
 - Existing `roundUpFrom` and `missingPref` keys remain intact for unmatched scores and missing records. There is no migration of BLT into a rule because BLT must be removed.
@@ -103,13 +105,13 @@ Keep the object within `chrome.storage.sync` limits: cap rules and bands at docu
 
 ### Continuous to discrete numeric
 
-- Store ordered bands with a finite exclusive upper bound and a finite numeric output, followed by one required finite numeric `otherwise` output.
+- Store ordered bands with exactly one finite `upperExclusive` or `upperInclusive` bound and a finite numeric output, followed by one required finite numeric `otherwise` output.
 - Require strictly increasing bounds; do not silently reorder invalid user input.
-- The first band whose `input < upperExclusive` is selected. Equality proceeds to the next band, matching the requested BSD boundary semantics.
+- Select the first band whose exclusive comparison satisfies `input < upperExclusive` or whose inclusive comparison satisfies `input <= upperInclusive`. The Options UI makes that equality choice explicit for every threshold.
 
 ### Continuous to discrete text
 
-- Use the same ordered, exclusive-bound model with a required final `otherwise` output.
+- Use the same ordered, per-threshold exclusive-or-inclusive model with a required final `otherwise` output.
 - Trim output tokens on save but preserve their case.
 - Allow one visible, whitespace-free token of at most 12 characters. Reject control characters, `!`, and case-insensitive reserved Synergy command tokens such as `mi`, `la`, `ex`, and `!ex` so a configured grade cannot alter comment-code parsing.
 - Render rule labels, matcher text, and output values with text-safe DOM APIs rather than unescaped HTML interpolation.
@@ -205,11 +207,11 @@ Create and validate one immutable operation snapshot containing `schemaVersion`,
 Use Node’s built-in test runner against the pure shared module, avoiding a new framework unless later needed.
 
 1. Matcher tests: all four operators, case/trim behavior, disabled rules, ordered first-match precedence, overlapping/shadowed rules, empty rules, and no match.
-2. BSD default boundaries: negative, `0`, `1.89`, `1.9`, `2.89`, `2.9`, `3.89`, `3.9`, `3.99`, `4`, and values above 4; expected results are respectively `E`, `E`, `E`, `G`, `G`, `P`, `P`, `I`, `I`, `I`, and `I` when the record is not Canvas-missing. The stored default retains the user-authored `<4 → I` band even though its output matches the final otherwise value.
+2. BSD default boundaries: negative, `0`, `1.9`, just above `1.9`, `2.9`, just above `2.9`, `3.9`, just above `3.9`, `4`, and values above 4; expected results are respectively `E`, `E`, `E`, `G`, `G`, `P`, `P`, `I`, `I`, and `I` when the record is not Canvas-missing. The stored default retains the user-authored `≤4 → I` band even though its output matches the final otherwise value.
 3. Missing/status tests: blank, absent submission, absent selected criterion within a nonempty assessment, Canvas-missing with a numeric value, exact zero under a configured rule, `0.4` through unmatched fallback, excused precedence, and late suffixes for E/G/P/I.
 4. Parsing tests: numeric values/strings, whitespace, signs, `.75`, and rejection of null, booleans, objects, arrays, exponents, `NaN`, and infinities.
 5. Rescale tests: endpoints, midpoint, inverted destination range, clamped low/high values, unclamped extrapolation, precision, trailing zeroes, negative zero, and invalid/equal ranges.
-6. Discrete tests: strict threshold ordering, equality behavior, finite numeric outputs, arbitrary safe text outputs bypassing numeric rounding, final otherwise output, and unsafe/reserved text rejection.
+6. Discrete tests: strict threshold ordering, exclusive and inclusive equality behavior, mixed comparison modes, finite numeric outputs, arbitrary safe text outputs bypassing numeric rounding, final otherwise output, and unsafe/reserved text rejection.
 7. Configuration tests: missing config default, valid saved empty rules, invalid schema, unsupported newer version, count/byte limits, and refusal to overwrite invalid storage.
 8. Row-parity tests: missing submission, missing criterion, duplicate/blank Synergy IDs, Canvas-only and Synergy-only students, deterministic counts, and identical structured results from the same immutable snapshot for preview and paste.
 9. Integration-oriented tests: script load order/idempotence and serialization/deserialization of the operation snapshot.

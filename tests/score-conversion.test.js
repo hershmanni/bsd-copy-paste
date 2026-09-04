@@ -19,16 +19,16 @@ function score(value, outcomeName = 'SEC.SFS.COLLABORATION', settings = snapshot
 test('default BSD rule has exact E/G/P/I boundaries including numeric zero', () => {
     let defaultRule = scoreConversion.getDefaultConfig().rules[0]
     assert.deepEqual(defaultRule.conversion.bands, [
-        { upperExclusive: 1.9, output: 'E' },
-        { upperExclusive: 2.9, output: 'G' },
-        { upperExclusive: 3.9, output: 'P' },
-        { upperExclusive: 4, output: 'I' }
+        { upperInclusive: 1.9, output: 'E' },
+        { upperInclusive: 2.9, output: 'G' },
+        { upperInclusive: 3.9, output: 'P' },
+        { upperInclusive: 4, output: 'I' }
     ])
     assert.equal(defaultRule.conversion.otherwise, 'I')
 
     const cases = [
-        [-10, 'E'], [0, 'E'], [1.89, 'E'], [1.9, 'G'], [2.89, 'G'],
-        [2.9, 'P'], [3.89, 'P'], [3.9, 'I'], [3.99, 'I'], [4, 'I'], [10, 'I']
+        [-10, 'E'], [0, 'E'], [1.9, 'E'], [1.9001, 'G'], [2.9, 'G'],
+        [2.9001, 'P'], [3.9, 'P'], [3.9001, 'I'], [4, 'I'], [10, 'I']
     ]
     cases.forEach(([input, expected]) => {
         let result = score(input)
@@ -105,7 +105,7 @@ test('missing and status precedence are deterministic', () => {
 })
 
 test('late markers are applied after every default discrete conversion', () => {
-    const cases = [[1, 'E'], [2, 'G'], [3, 'P'], [4, 'I']]
+    const cases = [[1.9, 'E'], [2.9, 'G'], [3.9, 'P'], [4, 'I']]
     cases.forEach(([input, output]) => {
         assert.equal(score(input, 'SEC.SFS', snapshot(), { late: true }).value, `${output} la !ex`)
     })
@@ -175,6 +175,48 @@ test('discrete numeric output is final and is not rounded again', () => {
     assert.equal(score(3, 'NUM', settings).value, '3.5 ! !ex')
 })
 
+test('discrete thresholds support exclusive and inclusive upper bounds', () => {
+    let config = {
+        schemaVersion: scoreConversion.CONFIG_SCHEMA_VERSION,
+        rules: [{
+            id: 'mixed-boundaries',
+            label: 'Mixed boundaries',
+            enabled: true,
+            match: { operator: 'exact', value: 'MIXED' },
+            conversion: {
+                type: 'continuous_to_discrete_text',
+                bands: [
+                    { upperExclusive: 2, output: 'LOW' },
+                    { upperInclusive: 3, output: 'MID' }
+                ],
+                otherwise: 'HIGH'
+            }
+        }]
+    }
+    let settings = snapshot(config)
+    assert.equal(score(1.999, 'MIXED', settings).convertedValue, 'LOW')
+    assert.equal(score(2, 'MIXED', settings).convertedValue, 'MID')
+    assert.equal(score(3, 'MIXED', settings).convertedValue, 'MID')
+    assert.equal(score(3.001, 'MIXED', settings).convertedValue, 'HIGH')
+
+    let legacySettings = snapshot({
+        schemaVersion: 1,
+        rules: [{
+            id: 'legacy-exclusive',
+            label: 'Legacy exclusive',
+            enabled: true,
+            match: { operator: 'exact', value: 'LEGACY' },
+            conversion: {
+                type: 'continuous_to_discrete_text',
+                bands: [{ upperExclusive: 2, output: 'LOW' }],
+                otherwise: 'HIGH'
+            }
+        }]
+    })
+    assert.equal(score(2, 'LEGACY', legacySettings).convertedValue, 'HIGH')
+    assert.deepEqual(legacySettings.config.rules[0].conversion.bands[0], { upperExclusive: 2, output: 'LOW' })
+})
+
 test('strict numeric parsing rejects coercive and non-finite values', () => {
     ;[null, true, false, [], {}, '1e2', 'NaN', Infinity, -Infinity].forEach((value) => {
         assert.equal(scoreConversion.parseFiniteNumber(value).ok, false)
@@ -193,8 +235,14 @@ test('invalid configuration blocks snapshots while missing and empty config rema
     assert.equal(empty.ok, true)
     assert.equal(empty.snapshot.config.rules.length, 0)
 
-    let newer = scoreConversion.createSettingsSnapshot({ scoreConversionConfig: { schemaVersion: 2, rules: [] } })
+    let newer = scoreConversion.createSettingsSnapshot({
+        scoreConversionConfig: { schemaVersion: scoreConversion.CONFIG_SCHEMA_VERSION + 1, rules: [] }
+    })
     assert.equal(newer.ok, false)
+
+    let legacy = scoreConversion.createSettingsSnapshot({ scoreConversionConfig: { schemaVersion: 1, rules: [] } })
+    assert.equal(legacy.ok, true)
+    assert.equal(legacy.snapshot.config.schemaVersion, scoreConversion.CONFIG_SCHEMA_VERSION)
 
     let invalidEnabled = scoreConversion.getDefaultConfig()
     invalidEnabled.rules[0].enabled = 'false'
@@ -209,7 +257,13 @@ test('unsafe text and invalid thresholds are rejected', () => {
     base.rules[0].conversion.bands[0].output = '!ex'
     assert.equal(scoreConversion.validateConfig(base).ok, false)
     base = scoreConversion.getDefaultConfig()
-    base.rules[0].conversion.bands[1].upperExclusive = 1
+    base.rules[0].conversion.bands[1].upperInclusive = 1
+    assert.equal(scoreConversion.validateConfig(base).ok, false)
+    base = scoreConversion.getDefaultConfig()
+    base.rules[0].conversion.bands[0].upperExclusive = 1.9
+    assert.equal(scoreConversion.validateConfig(base).ok, false)
+    base = scoreConversion.getDefaultConfig()
+    delete base.rules[0].conversion.bands[0].upperInclusive
     assert.equal(scoreConversion.validateConfig(base).ok, false)
 })
 

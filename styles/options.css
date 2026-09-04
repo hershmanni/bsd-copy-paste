@@ -296,6 +296,13 @@ button.danger {
     width: 150px;
 }
 
+.band-comparison {
+    width: 60px;
+    min-width: 60px;
+    font-size: 16px;
+    font-weight: 700;
+}
+
 .band-description {
     min-width: 165px;
     color: #52606d;

@@ -7,9 +7,9 @@ Once Canvas data is fetched it is updated and sent to service_worker (background
 
 ## Score conversion rules
 
-The Settings page provides fallback rounding, missing-score behavior, and ordered rules for converting Canvas rubric scores before they are pasted. Rules can match a Canvas outcome name by starts-with, contains, ends-with, or exact match. Supported conversions are continuous rescaling, continuous-to-discrete numeric, and continuous-to-discrete text.
+The Settings page provides fallback rounding, missing-score behavior, and ordered rules for converting Canvas rubric scores before they are pasted. Rules can match a Canvas outcome name by starts-with, contains, ends-with, or exact match. Supported conversions are continuous rescaling, continuous-to-discrete numeric, and continuous-to-discrete text. Each discrete threshold can independently use an exclusive (`<`) or inclusive (`≤`) upper bound.
 
-The default BSD rule matches outcome names that start with `SEC.SFS` and converts scores as follows: below 1.9 is `E`, 1.9 to below 2.9 is `G`, 2.9 to below 3.9 is `P`, and 3.9 or above is `I`. A numeric zero covered by this rule becomes `E` unless Canvas explicitly marks the record missing.
+The default BSD rule matches outcome names that start with `SEC.SFS` and converts scores as follows: up to and including 1.9 is `E`, above 1.9 through 2.9 is `G`, above 2.9 through 3.9 is `P`, and above 3.9 is `I`. A numeric zero covered by this rule becomes `E` unless Canvas explicitly marks the record missing.
 
 When no rule matches, the existing decimal-rounding preference is used. Missing or blank Canvas scores can be skipped, entered as the comment `Mi`, or entered as `N`.
 

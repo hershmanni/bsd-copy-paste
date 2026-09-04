@@ -7,7 +7,8 @@
     }
 
     const STORAGE_KEY = 'scoreConversionConfig'
-    const CONFIG_SCHEMA_VERSION = 1
+    const CONFIG_SCHEMA_VERSION = 2
+    const LEGACY_CONFIG_SCHEMA_VERSION = 1
     const SETTINGS_SCHEMA_VERSION = 1
     const MAX_RULES = 25
     const MAX_BANDS = 20
@@ -33,10 +34,10 @@
                 conversion: {
                     type: 'continuous_to_discrete_text',
                     bands: [
-                        { upperExclusive: 1.9, output: 'E' },
-                        { upperExclusive: 2.9, output: 'G' },
-                        { upperExclusive: 3.9, output: 'P' },
-                        { upperExclusive: 4, output: 'I' }
+                        { upperInclusive: 1.9, output: 'E' },
+                        { upperInclusive: 2.9, output: 'G' },
+                        { upperInclusive: 3.9, output: 'P' },
+                        { upperInclusive: 4, output: 'I' }
                     ],
                     otherwise: 'I'
                 }
@@ -135,9 +136,15 @@
             if (!isPlainObject(band)) {
                 return errorResult(`${path}.bands[${i}] must be an object.`)
             }
-            let bound = parseFiniteNumber(band.upperExclusive)
+            let hasExclusive = Object.prototype.hasOwnProperty.call(band, 'upperExclusive')
+            let hasInclusive = Object.prototype.hasOwnProperty.call(band, 'upperInclusive')
+            if (hasExclusive === hasInclusive) {
+                return errorResult(`${path}.bands[${i}] must contain exactly one of upperExclusive or upperInclusive.`)
+            }
+            let boundaryKey = hasInclusive ? 'upperInclusive' : 'upperExclusive'
+            let bound = parseFiniteNumber(band[boundaryKey])
             if (!bound.ok) {
-                return errorResult(`${path}.bands[${i}].upperExclusive is invalid.`)
+                return errorResult(`${path}.bands[${i}].${boundaryKey} is invalid.`)
             }
             if (bound.value <= previousBound) {
                 return errorResult(`${path}.bands thresholds must be strictly increasing.`)
@@ -150,7 +157,7 @@
             if (!output.ok) {
                 return errorResult(output.error || `${path}.bands[${i}].output is invalid.`)
             }
-            bands.push({ upperExclusive: bound.value, output: output.value })
+            bands.push({ [boundaryKey]: bound.value, output: output.value })
         }
 
         let otherwise = outputType === 'text'
@@ -227,7 +234,7 @@
         if (!isPlainObject(rawConfig)) {
             return errorResult('Score conversion configuration must be an object.')
         }
-        if (rawConfig.schemaVersion !== CONFIG_SCHEMA_VERSION) {
+        if (![LEGACY_CONFIG_SCHEMA_VERSION, CONFIG_SCHEMA_VERSION].includes(rawConfig.schemaVersion)) {
             return errorResult(`Unsupported score conversion schema version: ${String(rawConfig.schemaVersion)}.`)
         }
         if (!Array.isArray(rawConfig.rules)) {
@@ -386,8 +393,11 @@
             return normalizeRoundedNumber(output, conversion.decimalPlaces)
         }
         for (let i = 0; i < conversion.bands.length; i++) {
-            if (input < conversion.bands[i].upperExclusive) {
-                return conversion.bands[i].output
+            let band = conversion.bands[i]
+            let hasInclusiveBound = Object.prototype.hasOwnProperty.call(band, 'upperInclusive')
+            let upperBound = hasInclusiveBound ? band.upperInclusive : band.upperExclusive
+            if (hasInclusiveBound ? input <= upperBound : input < upperBound) {
+                return band.output
             }
         }
         return conversion.otherwise
