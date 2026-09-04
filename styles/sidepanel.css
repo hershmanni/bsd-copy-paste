@@ -786,6 +786,30 @@
     font-weight: 700;
 }
 
+#bsd-sidepanel #bsd-score-table .bsd-score-table-synergy-score {
+    min-width: 110px;
+    max-width: 340px;
+    color: #b4e4ff;
+    font-weight: 700;
+    line-height: 1.35;
+    white-space: normal;
+}
+
+#bsd-sidepanel #bsd-score-table .bsd-score-table-synergy-score-skip,
+#bsd-sidepanel #bsd-score-table .bsd-score-table-synergy-score-unavailable {
+    color: #93a8b9;
+    font-weight: 600;
+}
+
+#bsd-sidepanel #bsd-score-table .bsd-score-table-synergy-score-mixed {
+    color: #ffd699;
+}
+
+#bsd-sidepanel #bsd-score-table .bsd-score-table-synergy-score-error {
+    background: rgba(217, 83, 79, 0.18);
+    color: #ffd1cf;
+}
+
 #bsd-sidepanel #bsd-score-table .bsd-score-table-flag {
     text-align: center;
     color: #8ce0a5;

@@ -14,6 +14,7 @@ Versions `1.206` and `1.207` do not appear in git history.
 - Expanded Settings with rule validation, ordering, live preview, and reset-to-default controls.
 - Consolidated rounding, missing-score, and conversion-rule controls on the Settings page behind a compact settings icon.
 - Added drag-and-drop ordering for rules and their individual thresholds, with keyboard reordering controls retained.
+- Added a Synergy Score column to the score table showing the exact converted value that Paste All will use for each mapped student score.
 
 ## 1.209 - 2026-04-04
 

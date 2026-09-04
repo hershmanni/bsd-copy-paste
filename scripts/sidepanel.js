@@ -1154,6 +1154,16 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
                 : result.source === 'legacy_rounding'
                     ? ' Uses fallback rounding.'
                     : ''
+            let pasteState = {
+                pasteStatus: String(result.status || 'error'),
+                pasteValue: result.status === 'paste' ? String(result.value == null ? '' : result.value) : '',
+                pasteReason: String(result.reason || ''),
+                pasteTitle: result.status === 'paste'
+                    ? `Will paste ${String(result.value == null ? '' : result.value)}.${ruleText}`
+                    : result.status === 'skip'
+                        ? `Will not paste: ${result.reason || 'Current settings skip this value.'}${ruleText}`
+                        : `Cannot paste: ${result.reason || 'Invalid score.'}${ruleText}`
+            }
 
             if (preparedRow.synthesized && !preparedRow.submission && !syntheticByStudentId[synergyId]) {
                 syntheticByStudentId[synergyId] = {
@@ -1170,6 +1180,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
             if (result.status === 'skip') {
                 summary.skippedValues += 1
                 rowState.rubrics[rubricId] = {
+                    ...pasteState,
                     status: 'none',
                     title: `${result.reason || 'Current settings would skip this mapped value.'}${ruleText}`
                 }
@@ -1178,6 +1189,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
             if (result.status === 'error') {
                 summary.errorValues += 1
                 rowState.rubrics[rubricId] = {
+                    ...pasteState,
                     status: 'error',
                     title: `Cannot paste: ${result.reason || 'Invalid score.'}`
                 }
@@ -1215,6 +1227,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
 
             if (comparedCount === 0) {
                 rowState.rubrics[rubricId] = {
+                    ...pasteState,
                     status: 'none',
                     title: `Current Synergy values for ${targetSummary} are not visible for comparison.${ruleText}`
                 }
@@ -1227,6 +1240,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
             if (matchedCount === comparedCount) {
                 summary.matchedRubricCells += 1
                 rowState.rubrics[rubricId] = {
+                    ...pasteState,
                     status: 'match',
                     title: `Already matches in ${targetSummary}.${ruleText}`
                 }
@@ -1236,6 +1250,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
             if (matchedCount > 0) {
                 summary.partialRubricCells += 1
                 rowState.rubrics[rubricId] = {
+                    ...pasteState,
                     status: 'partial',
                     title: `Some mapped targets already match in ${targetSummary}; others would change.${ruleText}`
                 }
@@ -1243,6 +1258,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
             }
 
             rowState.rubrics[rubricId] = {
+                ...pasteState,
                 status: 'change',
                 title: `Would overwrite ${targetSummary} with ${result.value}.${ruleText}`
             }
@@ -1285,6 +1301,76 @@ function getScoreTableRubricCompareState(submission, rubricId) {
     return rowState.rubrics[String(rubricId || '')] || null
 }
 
+function getScoreTableSynergyScorePreview(submission) {
+    let mappedTargets = Array.isArray(scoreTableState.mappedTargets) ? scoreTableState.mappedTargets : []
+    if (mappedTargets.length === 0) {
+        return {
+            text: 'Not mapped',
+            title: 'No mapped Synergy target will receive a score from this assignment.',
+            status: 'skip'
+        }
+    }
+
+    let rowState = getScoreTableRowCompareState(submission)
+    let entries = mappedTargets.map((target) => {
+        let label = normalizeHeaderText(
+            target && (target.synergy_alt || target.rubric_label)
+                ? (target.synergy_alt || target.rubric_label)
+                : 'Mapped target'
+        )
+        let rubricId = String(target && target.rubric_id ? target.rubric_id : '')
+        let rubricState = rowState && rowState.rubrics ? rowState.rubrics[rubricId] : null
+        if (!rubricState) {
+            let settingsUnavailable = !mapperState.settingsSnapshot
+            return {
+                label: label,
+                text: settingsUnavailable ? 'Error' : 'Unavailable',
+                title: settingsUnavailable
+                    ? `Cannot calculate: ${mapperState.settingsError || 'Score conversion settings are invalid.'}`
+                    : 'No paste preview is available for this student and mapped target.',
+                status: settingsUnavailable ? 'error' : 'unavailable'
+            }
+        }
+        if (rubricState.pasteStatus === 'paste') {
+            return {
+                label: label,
+                text: String(rubricState.pasteValue || ''),
+                title: String(rubricState.pasteTitle || `Will paste ${rubricState.pasteValue}.`),
+                status: 'paste'
+            }
+        }
+        if (rubricState.pasteStatus === 'skip') {
+            return {
+                label: label,
+                text: 'Skipped',
+                title: String(rubricState.pasteTitle || rubricState.pasteReason || 'Current settings skip this value.'),
+                status: 'skip'
+            }
+        }
+        return {
+            label: label,
+            text: 'Error',
+            title: String(rubricState.pasteTitle || rubricState.pasteReason || 'Cannot calculate a paste value.'),
+            status: 'error'
+        }
+    })
+
+    let showLabels = entries.length > 1
+    let text = entries.map((entry) => showLabels ? `${entry.label}: ${entry.text}` : entry.text).join(' • ')
+    let title = entries.map((entry) => `${entry.label}: ${entry.title}`).join('\n')
+    let status = entries.some((entry) => entry.status === 'error')
+        ? 'error'
+        : entries.some((entry) => entry.status === 'unavailable')
+            ? 'unavailable'
+            : entries.every((entry) => entry.status === 'skip')
+                ? 'skip'
+                : entries.some((entry) => entry.status === 'skip')
+                    ? 'mixed'
+                    : 'paste'
+
+    return { text: text, title: title, status: status }
+}
+
 function renderScoreTableModalMeta() {
     let subtitleEl = $('#bsd-score-table-subtitle')
     let noteEl = $('#bsd-score-table-note')
@@ -1296,12 +1382,14 @@ function renderScoreTableModalMeta() {
     let mappedTargets = Array.isArray(scoreTableState.mappedTargets) ? scoreTableState.mappedTargets : []
     let previewStatus = String(scoreTableState.previewStatus || 'idle')
     let previewSummary = scoreTableState.previewSummary || getEmptyScoreTablePreviewSummary()
+    let scoreColumnNote = '<b>Synergy Score</b> shows the exact value Paste All will write after applying score conversion and missing-score settings. '
+    let pointsColumnNote = '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
 
     if (mappedTargets.length === 0) {
         subtitleEl.text(subtitle)
         noteEl.html(
             'Map at least one ALT row on this tile to preview which current Synergy values already match. ' +
-            '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
+            scoreColumnNote + pointsColumnNote
         )
         return
     }
@@ -1310,7 +1398,7 @@ function renderScoreTableModalMeta() {
         subtitleEl.text(`${subtitle} • checking current Synergy values`)
         noteEl.html(
             'Checking current Synergy values for this tile&apos;s mapped targets. ' +
-            '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
+            scoreColumnNote + pointsColumnNote
         )
         return
     }
@@ -1330,13 +1418,13 @@ function renderScoreTableModalMeta() {
         if (hasComparedRows) {
             noteEl.html(
                 'Faded rows/cells already match current Synergy values for this tile&apos;s mapped targets. ' +
-                '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
+                scoreColumnNote + pointsColumnNote
             )
             return
         }
         noteEl.html(
             'Mapped targets are present, but no visible current Synergy values could be compared in this view. ' +
-            '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
+            scoreColumnNote + pointsColumnNote
         )
         return
     }
@@ -1345,13 +1433,13 @@ function renderScoreTableModalMeta() {
         subtitleEl.text(`${subtitle} • live compare unavailable`)
         noteEl.html(
             `${escapeHtmlText(String(scoreTableState.previewError || 'Could not read current Synergy values.'))} ` +
-            '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
+            scoreColumnNote + pointsColumnNote
         )
         return
     }
 
     subtitleEl.text(subtitle)
-    noteEl.html('<b>Points*</b> show the Canvas entered score and are not pasted by the extension.')
+    noteEl.html(scoreColumnNote + pointsColumnNote)
 }
 
 function getScoreTableCurrentSectionSubmissions(submissions) {
@@ -1566,6 +1654,12 @@ function compareScoreTableSubmissions(left, right, sortKey = 'synergy_order', so
     } else if (sortKey === 'missing' || sortKey === 'late' || sortKey === 'excused') {
         compare = Number(Boolean(left && left[sortKey])) - Number(Boolean(right && right[sortKey]))
         compare = sortDirection === 'desc' ? -compare : compare
+    } else if (sortKey === 'synergy_score') {
+        compare = compareScoreTableCellValues(
+            getScoreTableSynergyScorePreview(left).text,
+            getScoreTableSynergyScorePreview(right).text,
+            sortDirection
+        )
     } else if (sortKey === 'points') {
         compare = compareScoreTableCellValues(
             left && left.entered_score != null ? String(left.entered_score) : '',
@@ -1602,6 +1696,8 @@ function buildScoreTableFilterText(submission, rubrics) {
         getScoreTableDateTimeText(submission && submission.submitted_at ? submission.submitted_at : ''),
         getScoreTableDateTimeText(submission && submission.graded_at ? submission.graded_at : ''),
         submission && submission.entered_score != null ? String(submission.entered_score) : '',
+        getScoreTableSynergyScorePreview(submission).text,
+        getScoreTableSynergyScorePreview(submission).title,
         submission && submission.missing ? 'missing' : '',
         submission && submission.late ? 'late' : '',
         submission && submission.excused ? 'excused' : ''
@@ -1747,6 +1843,12 @@ function renderScoreTableModalTable() {
         headerHtml += buildScoreTableHeaderCellHtml(label, `rubric:${String(rubric && rubric.id ? rubric.id : '')}`, title)
     })
 
+    headerHtml += buildScoreTableHeaderCellHtml(
+        'Synergy Score',
+        'synergy_score',
+        'Exact values Paste All will write to mapped Synergy targets after applying score conversion and missing-score settings'
+    )
+
     headerHtml += buildScoreTableHeaderCellHtml('Missing', 'missing')
     headerHtml += buildScoreTableHeaderCellHtml('Late', 'late')
     headerHtml += buildScoreTableHeaderCellHtml('Excused', 'excused')
@@ -1807,6 +1909,10 @@ function renderScoreTableModalTable() {
             rowsHtml += `<td class="${cellClasses.join(' ')}"${cellTitle}>${escapeHtmlText(scoreText)}</td>`
         })
 
+        let synergyScore = getScoreTableSynergyScorePreview(submission)
+        let synergyScoreClasses = ['bsd-score-table-synergy-score', `bsd-score-table-synergy-score-${synergyScore.status}`]
+        rowsHtml += `<td class="${synergyScoreClasses.join(' ')}" title="${escapeHtmlText(synergyScore.title)}">${escapeHtmlText(synergyScore.text)}</td>`
+
         rowsHtml += `<td class="bsd-score-table-flag">${getScoreTableFlagCell(Boolean(submission && submission.missing))}</td>`
         rowsHtml += `<td class="bsd-score-table-flag">${getScoreTableFlagCell(Boolean(submission && submission.late))}</td>`
         rowsHtml += `<td class="bsd-score-table-flag">${getScoreTableFlagCell(Boolean(submission && submission.excused))}</td>`
@@ -1847,6 +1953,21 @@ function closeScoreTableModal() {
     modal.addClass('bsd-hidden').attr('aria-hidden', 'true')
 }
 
+function addScoreTableSyntheticSubmissions(syntheticSubmissions) {
+    let synthetic = Array.isArray(syntheticSubmissions) ? syntheticSubmissions : []
+    if (synthetic.length === 0) {
+        return
+    }
+    let existingIds = getSynergyStudentIdSet(scoreTableState.submissions.map((item) => item && item.synergy_id))
+    synthetic.forEach((submission) => {
+        let synergyId = normalizeSynergyId(submission && submission.synergy_id ? submission.synergy_id : '')
+        if (synergyId && !existingIds.has(synergyId)) {
+            scoreTableState.submissions.push(submission)
+            existingIds.add(synergyId)
+        }
+    })
+}
+
 function invalidateOpenScoreTablePreview(reason) {
     if ($('#bsd-score-table-modal').hasClass('bsd-hidden') || scoreTableState.mappedTargets.length === 0) {
         return
@@ -1855,7 +1976,9 @@ function invalidateOpenScoreTablePreview(reason) {
     scoreTableState.previewStatus = 'unavailable'
     scoreTableState.previewError = String(reason || 'Settings or mappings changed. Close and reopen the score table to refresh the preview.')
     scoreTableState.settingsFingerprint = ''
-    renderScoreTableModalMeta()
+    scoreTableState.compareByStudentId = {}
+    scoreTableState.previewSummary = getEmptyScoreTablePreviewSummary()
+    renderScoreTableModalTable()
 }
 
 async function openScoreTableModalForAssignment(assignmentId, card = null) {
@@ -1923,12 +2046,33 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
     scoreTableState.previewRequestId += 1
     scoreTableState.settingsFingerprint = mapperState.settingsFingerprint
     let previewRequestId = scoreTableState.previewRequestId
+    let conversionPreview = null
+
+    if (mappedTargets.length > 0 && mapperState.settingsSnapshot) {
+        try {
+            conversionPreview = buildScoreTableCompareState(
+                submissions,
+                mappedTargets,
+                {},
+                mapperState.settingsSnapshot
+            )
+            scoreTableState.compareByStudentId = conversionPreview.byStudentId
+            scoreTableState.previewSummary = conversionPreview.summary
+            addScoreTableSyntheticSubmissions(conversionPreview.syntheticSubmissions)
+        } catch (e) {
+            scoreTableState.previewStatus = 'unavailable'
+            scoreTableState.previewError = e && e.message ? e.message : String(e)
+        }
+    } else if (mappedTargets.length > 0) {
+        scoreTableState.previewStatus = 'unavailable'
+        scoreTableState.previewError = `Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`
+    }
 
     searchEl.val('')
     modal.removeClass('bsd-hidden').attr('aria-hidden', 'false')
     renderScoreTableModalTable()
 
-    if (mappedTargets.length > 0) {
+    if (mappedTargets.length > 0 && mapperState.settingsSnapshot) {
         try {
             let tab = await resolveSynergyTab()
             if (!tab) {
@@ -1959,14 +2103,7 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
             )
             scoreTableState.compareByStudentId = compareState.byStudentId
             scoreTableState.previewSummary = compareState.summary
-            if (compareState.syntheticSubmissions.length > 0) {
-                let existingIds = getSynergyStudentIdSet(scoreTableState.submissions.map((item) => item && item.synergy_id))
-                compareState.syntheticSubmissions.forEach((synthetic) => {
-                    if (!existingIds.has(normalizeSynergyId(synthetic.synergy_id))) {
-                        scoreTableState.submissions.push(synthetic)
-                    }
-                })
-            }
+            addScoreTableSyntheticSubmissions(compareState.syntheticSubmissions)
             scoreTableState.previewStatus = 'ready'
             scoreTableState.previewError = ''
         } catch (e) {
@@ -1977,8 +2114,8 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
                 return
             }
 
-            scoreTableState.compareByStudentId = {}
-            scoreTableState.previewSummary = getEmptyScoreTablePreviewSummary()
+            scoreTableState.compareByStudentId = conversionPreview ? conversionPreview.byStudentId : {}
+            scoreTableState.previewSummary = conversionPreview ? conversionPreview.summary : getEmptyScoreTablePreviewSummary()
             scoreTableState.previewStatus = 'unavailable'
             scoreTableState.previewError = e && e.message ? e.message : String(e)
         }

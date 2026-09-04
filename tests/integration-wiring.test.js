@@ -53,6 +53,20 @@ test('paste and preview consumers both use the shared prepared-row pipeline', ()
     assert.ok(sidepanel.includes('settingsSnapshot: mapperState.settingsSnapshot'))
 })
 
+test('score table shows the prepared Synergy score for mapped students', () => {
+    let sidepanel = read('scripts/sidepanel.js')
+    let sidepanelHtml = read('sidepanel.html')
+    let sidepanelStyles = read('styles/sidepanel.css')
+
+    assert.ok(sidepanel.includes("'Synergy Score'"))
+    assert.ok(sidepanel.includes("'synergy_score'"))
+    assert.ok(sidepanel.includes('getScoreTableSynergyScorePreview(submission)'))
+    assert.ok(sidepanel.includes("pasteStatus: String(result.status || 'error')"))
+    assert.ok(sidepanel.includes("pasteValue: result.status === 'paste'"))
+    assert.ok(sidepanelHtml.includes('Canvas or Synergy score'))
+    assert.ok(sidepanelStyles.includes('.bsd-score-table-synergy-score-error'))
+})
+
 test('mapper surfaces use one compact Settings entry point', () => {
     let sidepanelHtml = read('sidepanel.html')
     let synergy = read('scripts/synergy.js')
