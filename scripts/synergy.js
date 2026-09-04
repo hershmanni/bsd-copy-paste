@@ -12,6 +12,9 @@ let mapperState = {
     submissionsByAssignment: {},
     roundUpFrom: 0.5,
     missingPref: 'skip',
+    scoreConversionConfig: BsdScoreConversion.getDefaultConfig(),
+    settingsSnapshot: BsdScoreConversion.createSettingsSnapshot({}, { configPresent: false }).snapshot,
+    settingsError: '',
     mappings: []
 }
 
@@ -263,129 +266,6 @@ function getAssignmentById(assignments, assign_id) {
         }
     })
     return my_assign
-}
-
-function getScoresFromSubmissionsByRubricId(submissions, rubric_id) {
-    if (!submissions || submissions.length === 0) {
-        return []
-    }
-
-    let scores = []
-    submissions.forEach((s) => {
-        let score = {}
-        try {
-            if ('rubric_assessment' in s) {
-                Object.keys(s.rubric_assessment).forEach((r) => {
-                    if (String(r) == String(rubric_id)) {
-                        let points = ''
-                        if (Object.keys(s.rubric_assessment[r]).includes('points')) {
-                            points = s.rubric_assessment[r].points
-                        }
-                        let rubricMissing = points === '' || points == null
-
-                        score = {
-                            'synergy_id': s.synergy_id,
-                            'rubric_id': String(rubric_id),
-                            'score': points,
-                            'short_name': s.short_name,
-                            'excused': s.excused,
-                            'late': s.late,
-                            // Treat blank rubric points as missing so Missing/zero preference applies.
-                            'missing': Boolean(s.missing || rubricMissing),
-                            'course_id': s.course_id,
-                            'canvas_id': s.canvas_id,
-                            'assign_id': s.assign_id,
-                            'grading_per': s.grading_per
-                        }
-                    }
-                })
-            } else if (s.excused || s.missing) {
-                score = {
-                    'synergy_id': s.synergy_id,
-                    'rubric_id': String(rubric_id),
-                    'score': '',
-                    'short_name': s.short_name,
-                    'excused': s.excused,
-                    'late': s.late,
-                    'missing': s.missing,
-                    'course_id': s.course_id,
-                    'canvas_id': s.canvas_id,
-                    'assign_id': s.assign_id,
-                    'grading_per': s.grading_per
-                }
-            }
-        } catch (e) {
-            console.log(`Error on score extract ${e}`)
-            console.log(s)
-        }
-
-        if (Object.keys(score).length > 0) {
-            scores.push(score)
-        }
-    })
-
-    return scores
-}
-
-const use_cgr = (scores, roundUpFrom) => {
-    let converted = []
-    scores.forEach((s) => {
-        let copy = { ...s }
-        if (copy.score === '') {
-            // pass
-        } else if (copy.score < 1 + roundUpFrom) {
-            copy.score = 'R'
-        } else if (copy.score < 2 + roundUpFrom) {
-            copy.score = 'G'
-        } else if (copy.score >= 2 + roundUpFrom) {
-            copy.score = 'CI'
-        }
-        converted.push(copy)
-    })
-    return converted
-}
-
-// TODO: update late/missing/exc processing
-const add_comment_codes_to_score = (score, roundUpFrom, missingPref, use_cgr_flag) => {
-    let my_score = score.score
-    let rounded_score = ''
-
-    try {
-        if (['CI', 'G', 'R', 'N', ''].includes(my_score)) {
-            rounded_score = my_score
-        } else if (my_score - Math.floor(my_score) < roundUpFrom) {
-            rounded_score = Math.floor(my_score)
-        } else {
-            rounded_score = Math.round(my_score)
-        }
-    } catch (e) {
-        console.log(`${my_score} hit error while rounding`, e)
-        rounded_score = my_score
-    }
-
-    if (score.excused) {
-        return '! ex'
-    }
-
-    if (score.missing || rounded_score === 0) {
-        switch (missingPref) {
-            case 'comment':
-                return 'mi !ex'
-            case 'score':
-                if (use_cgr_flag) return 'R !ex'
-                return 'N !ex'
-            case 'skip':
-                return null
-            default:
-                return null
-        }
-    }
-
-    if (score.late) {
-        return `${rounded_score} la !ex`
-    }
-
-    return `${rounded_score} ! !ex`
 }
 
 function synergy_env_ready() {
@@ -1111,7 +991,7 @@ function getAssignmentUpdatedText(assignment) {
     return parsed.toLocaleString()
 }
 
-async function paste_scores_to_column(scores, column_index, roundUpFrom, missingPref, use_cgr_flag) {
+async function paste_scores_to_column(submissions, column_index, rubricId, outcomeName, settingsSnapshot) {
     let synergy_scores_table = getSynergyScoresTable()
     if (!synergy_scores_table || synergy_scores_table.length === 0) {
         throw new Error('Synergy score table not found.')
@@ -1127,45 +1007,26 @@ async function paste_scores_to_column(scores, column_index, roundUpFrom, missing
         throw new Error('Could not determine target Synergy column.')
     }
 
-    let prepared_scores = scores.map((s) => ({ ...s }))
-    if (use_cgr_flag) {
-        prepared_scores = use_cgr(prepared_scores, roundUpFrom)
-    }
-
-    prepared_scores.forEach((score) => {
-        score.score = add_comment_codes_to_score(score, roundUpFrom, missingPref, use_cgr_flag)
-    })
-
-    let scoreById = {}
-    prepared_scores.forEach((score) => {
-        let scoreId = String(score && score.synergy_id ? score.synergy_id : '').trim()
-        if (!scoreId) {
-            return
-        }
-        if (!scoreById[scoreId]) {
-            scoreById[scoreId] = score
-        }
-    })
-
     let visibleSynergyIds = []
-    let visibleSynergyIdSet = new Set()
     let rowIndexByStudentId = {}
     synergy_scores_table.find('span.student-perm-id').each((_, element) => {
         let thisId = String($(element).text() || '').trim()
-        if (!thisId || visibleSynergyIdSet.has(thisId)) {
-            return
-        }
-        visibleSynergyIdSet.add(thisId)
         visibleSynergyIds.push(thisId)
-        rowIndexByStudentId[thisId] = String($(element).closest('tr').attr('aria-rowindex') || '')
+        if (thisId && !rowIndexByStudentId[thisId]) {
+            rowIndexByStudentId[thisId] = String($(element).closest('tr').attr('aria-rowindex') || '')
+        }
     })
 
-    let outOfScopeScores = 0
-    Object.keys(scoreById).forEach((id) => {
-        if (!visibleSynergyIdSet.has(id)) {
-            outOfScopeScores += 1
-        }
+    let prepared = BsdScoreConversion.preparePasteRows({
+        visibleSynergyIds: visibleSynergyIds,
+        submissions: submissions,
+        rubricId: rubricId,
+        outcomeName: outcomeName,
+        snapshot: settingsSnapshot
     })
+    if (!prepared.ok) {
+        throw new Error(`Score conversion blocked: ${prepared.error}`)
+    }
 
     let matched = 0
     let pushed = 0
@@ -1175,25 +1036,24 @@ async function paste_scores_to_column(scores, column_index, roundUpFrom, missing
     let skippedNoPasteValue = 0
     let failedInjection = 0
     let filledNoCanvasMatch = 0
+    let invalidScore = 0
+    let ambiguousId = 0
     let pendingInjections = []
 
-    await asyncForEach(visibleSynergyIds, async (id) => {
-        let score = scoreById[id]
-        let usingFallbackForMissingMatch = false
-        if (!score) {
-            usingFallbackForMissingMatch = true
-            score = {
-                score: '',
-                late: false,
-                excused: false,
-                missing: true
-            }
-            score.score = add_comment_codes_to_score(score, roundUpFrom, missingPref, use_cgr_flag)
-        }
-
-        if (score.score == null) {
+    prepared.rows.forEach((preparedRow) => {
+        let id = preparedRow.synergyId
+        let result = preparedRow.result
+        if (result.status === 'error') {
             skippedTarget++
-            if (usingFallbackForMissingMatch) {
+            invalidScore++
+            if (String(result.reason || '').toLowerCase().includes('duplicate') || String(result.reason || '').toLowerCase().includes('multiple')) {
+                ambiguousId++
+            }
+            return
+        }
+        if (result.status === 'skip') {
+            skippedTarget++
+            if (preparedRow.synthesized) {
                 skippedNoCanvasMatch++
             } else {
                 skippedNoPasteValue++
@@ -1201,7 +1061,7 @@ async function paste_scores_to_column(scores, column_index, roundUpFrom, missing
             return
         }
         matched++
-        if (usingFallbackForMissingMatch) {
+        if (preparedRow.synthesized) {
             filledNoCanvasMatch++
         }
 
@@ -1214,10 +1074,10 @@ async function paste_scores_to_column(scores, column_index, roundUpFrom, missing
         }
 
         pendingInjections.push({
-            score: score.score,
-            late: score.late,
-            excused: score.excused,
-            missing: score.missing,
+            score: result.value,
+            late: Boolean(preparedRow.scoreRecord && preparedRow.scoreRecord.late),
+            excused: Boolean(preparedRow.scoreRecord && preparedRow.scoreRecord.excused),
+            missing: Boolean(preparedRow.scoreRecord && preparedRow.scoreRecord.missing),
             synergy_id: id,
             row: row_index,
             col: String(col_index)
@@ -1306,7 +1166,7 @@ async function paste_scores_to_column(scores, column_index, roundUpFrom, missing
     }
 
     return {
-        target_total: visibleSynergyIds.length,
+        target_total: prepared.summary.visibleStudents,
         matched: matched,
         pushed: pushed,
         skipped: skippedTarget,
@@ -1314,15 +1174,42 @@ async function paste_scores_to_column(scores, column_index, roundUpFrom, missing
         skipped_identical: skippedIdentical,
         skipped_no_canvas_match: skippedNoCanvasMatch,
         skipped_no_paste_value: skippedNoPasteValue,
+        user_skipped: prepared.summary.skip,
         failed_injection: failedInjection,
         filled_no_canvas_match: filledNoCanvasMatch,
-        out_of_scope_scores: outOfScopeScores,
+        out_of_scope_scores: prepared.summary.outOfScopeSubmissions,
+        synthetic_missing: prepared.summary.synthesized,
+        invalid_score: invalidScore,
+        invalid_value: Math.max(0, invalidScore - ambiguousId),
+        ambiguous_id: ambiguousId,
+        blank_student_ids: prepared.summary.blankVisibleIds + prepared.summary.blankSubmissionIds,
         col_index: String(col_index)
     }
 }
 
-async function synergy_paste(scores, roundUpFrom, missingPref, use_cgr_flag) {
-    return paste_scores_to_column(scores, null, roundUpFrom, missingPref, use_cgr_flag)
+async function synergy_paste(submissions, rubricId, outcomeName, settingsSnapshot) {
+    return paste_scores_to_column(submissions, null, rubricId, outcomeName, settingsSnapshot)
+}
+
+function formatPasteResultSummary(result, prefix = 'Done') {
+    let value = result || {}
+    let parts = [`${prefix}: ${Number(value.pushed || 0)}/${Number(value.matched || 0)} pushed`]
+    let counters = [
+        ['skipped_identical', 'unchanged'],
+        ['user_skipped', 'skipped by missing preference'],
+        ['synthetic_missing', 'missing Canvas submission/criterion'],
+        ['invalid_value', 'invalid score'],
+        ['ambiguous_id', 'ambiguous ID'],
+        ['blank_student_ids', 'blank student ID'],
+        ['failed_injection', 'write failed']
+    ]
+    counters.forEach(([key, label]) => {
+        let count = Number(value[key] || 0)
+        if (count > 0) {
+            parts.push(`${count} ${label}`)
+        }
+    })
+    return parts.join(', ')
 }
 
 function ensureMapperStyles() {
@@ -1569,18 +1456,19 @@ function ensureMapperPanel() {
             <div id="bsd-mapper-status"></div>
             <div class="bsd-panel-settings">
                 <div class="bsd-field">
-                    <label for="bsd-round-up-from">Round up when decimal is at least</label>
+                    <label for="bsd-round-up-from">Unmatched score: round up when decimal is at least</label>
                     <input id="bsd-round-up-from" type="number" min="0.01" max="0.99" step="0.01">
                 </div>
                 <div class="bsd-field">
-                    <label for="bsd-missing-pref">Canvas missing or zero score</label>
+                    <label for="bsd-missing-pref">Canvas missing or unmatched zero score</label>
                     <select id="bsd-missing-pref">
                         <option value="skip">Skip</option>
                         <option value="comment">Comment (Mi)</option>
-                        <option value="score">Score (N/R)</option>
+                        <option value="score">Score (N)</option>
                     </select>
                 </div>
                 <button id="bsd-save-settings" class="bsd-save-settings" type="button">Save Settings</button>
+                <button id="bsd-open-options" class="bsd-save-settings" type="button">Conversion Rules</button>
             </div>
             <div class="bsd-controls">
                 <button id="bsd-refresh-data" type="button">Refresh Data</button>
@@ -1625,6 +1513,10 @@ function ensureMapperPanel() {
         saveMapperSettingsFromUi(true)
     })
 
+    mapperQuery('#bsd-open-options').on('click', () => {
+        chrome.runtime.openOptionsPage()
+    })
+
     mapperQuery('#bsd-round-up-from').on('change', () => {
         saveMapperSettingsFromUi(false)
     })
@@ -1635,24 +1527,11 @@ function ensureMapperPanel() {
 }
 
 function normalizeRoundUpFromValue(rawValue, fallback = 0.5) {
-    let parsed = Number(rawValue)
-    if (!Number.isFinite(parsed)) {
-        parsed = Number(fallback)
-    }
-    if (!Number.isFinite(parsed)) {
-        parsed = 0.5
-    }
-
-    parsed = Math.max(0.01, Math.min(0.99, parsed))
-    return Math.round(parsed * 100) / 100
+    return BsdScoreConversion.normalizeRoundUpFrom(rawValue, fallback)
 }
 
 function normalizeMissingPrefValue(rawValue, fallback = 'skip') {
-    let value = String(rawValue || fallback || 'skip')
-    if (!['skip', 'comment', 'score'].includes(value)) {
-        return 'skip'
-    }
-    return value
+    return BsdScoreConversion.normalizeMissingPref(rawValue, fallback)
 }
 
 function getMissingPrefLabel(missingPref) {
@@ -1660,7 +1539,7 @@ function getMissingPrefLabel(missingPref) {
         case 'comment':
             return 'Comment (Mi)'
         case 'score':
-            return 'Score (N/R)'
+            return 'Score (N)'
         case 'skip':
         default:
             return 'Skip'
@@ -1679,11 +1558,28 @@ function updateMapperSettingsUiFromState() {
 }
 
 function saveMapperSettingsFromUi(showStatus = false) {
+    if (mapperState.settingsError && !mapperState.settingsSnapshot) {
+        setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Conversion Rules to repair them.`, true)
+        return
+    }
     let roundUpFrom = normalizeRoundUpFromValue(mapperQuery('#bsd-round-up-from').val(), mapperState.roundUpFrom)
     let missingPref = normalizeMissingPrefValue(mapperQuery('#bsd-missing-pref').val(), mapperState.missingPref)
 
     mapperState.roundUpFrom = roundUpFrom
     mapperState.missingPref = missingPref
+    let settingsResult = BsdScoreConversion.createSettingsSnapshot({
+        roundUpFrom: roundUpFrom,
+        missingPref: missingPref,
+        scoreConversionConfig: mapperState.scoreConversionConfig
+    })
+    if (!settingsResult.ok) {
+        mapperState.settingsSnapshot = null
+        mapperState.settingsError = settingsResult.error
+        setMapperStatus(`Could not save settings: ${settingsResult.error}`, true)
+        return
+    }
+    mapperState.settingsSnapshot = settingsResult.snapshot
+    mapperState.settingsError = ''
     updateMapperSettingsUiFromState()
 
     chrome.storage.sync.set({
@@ -1927,9 +1823,14 @@ function buildCanvasAltOptions(selectEl, assignmentId, selectedRubricId) {
 
     let rubrics = getRubrics(assignment)
     rubrics.forEach((rubric) => {
+        let appliedRule = mapperState.settingsSnapshot
+            ? BsdScoreConversion.findMatchingRule(rubric.alt_code, mapperState.settingsSnapshot.config)
+            : null
+        let conversionLabel = appliedRule ? appliedRule.label : 'Fallback rounding'
         let option = $('<option></option>')
             .attr('value', String(rubric.id))
-            .text(`${rubric.alt_code}${rubric.alt_text ? ` - ${rubric.alt_text}` : ''}`)
+            .attr('title', `Conversion: ${conversionLabel}`)
+            .text(`${rubric.alt_code}${rubric.alt_text ? ` - ${rubric.alt_text}` : ''} ↦ ${conversionLabel}`)
         if (String(selectedRubricId) === String(rubric.id)) {
             option.attr('selected', true)
         }
@@ -2477,10 +2378,11 @@ function persistMappingsFromUi() {
 
 async function loadMapperStateFromStorage() {
     let local = await chrome.storage.local.get(['assignments', 'submissionsByAssignment', 'submissions', mapperStorageKey])
-    let sync = await chrome.storage.sync.get({
-        roundUpFrom: 0.5,
-        missingPref: 'skip'
-    })
+    let sync = await chrome.storage.sync.get([
+        'roundUpFrom',
+        'missingPref',
+        BsdScoreConversion.STORAGE_KEY
+    ])
 
     mapperState.assignments = local.assignments || []
     mapperState.submissionsByAssignment = local.submissionsByAssignment || {}
@@ -2490,8 +2392,21 @@ async function loadMapperStateFromStorage() {
         mapperState.submissionsByAssignment[fallback_assign_id] = local.submissions
     }
 
-    mapperState.roundUpFrom = normalizeRoundUpFromValue(sync.roundUpFrom, 0.5)
-    mapperState.missingPref = normalizeMissingPrefValue(sync.missingPref, 'skip')
+    let settingsResult = BsdScoreConversion.createSettingsSnapshot(sync, {
+        configPresent: Object.prototype.hasOwnProperty.call(sync, BsdScoreConversion.STORAGE_KEY)
+    })
+    if (settingsResult.ok) {
+        mapperState.settingsSnapshot = settingsResult.snapshot
+        mapperState.settingsError = ''
+        mapperState.roundUpFrom = settingsResult.snapshot.roundUpFrom
+        mapperState.missingPref = settingsResult.snapshot.missingPref
+        mapperState.scoreConversionConfig = settingsResult.snapshot.config
+    } else {
+        mapperState.settingsSnapshot = null
+        mapperState.settingsError = settingsResult.error
+        mapperState.roundUpFrom = normalizeRoundUpFromValue(sync.roundUpFrom, 0.5)
+        mapperState.missingPref = normalizeMissingPrefValue(sync.missingPref, 'skip')
+    }
     mapperState.mappings = Array.isArray(local[mapperStorageKey]) ? local[mapperStorageKey] : []
 }
 
@@ -2512,7 +2427,9 @@ async function refreshMapperPanel() {
     autoMatchAllMappings(false, false)
 
     let fetchedCount = getFetchedAssignmentsForMapper().length
-    if (fetchedCount === 0) {
+    if (mapperState.settingsError) {
+        setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Conversion Rules to repair them.`, true)
+    } else if (fetchedCount === 0) {
         setMapperStatus('No fetched Canvas assignments found. Open the extension popup on Canvas and run bulk fetch.', true)
     } else {
         setMapperStatus(`Loaded ${fetchedCount} fetched Canvas assignment(s).`)
@@ -2551,9 +2468,14 @@ async function runMappingPaste(mapping) {
         throw new Error('Mapped rubric was not found.')
     }
 
-    let scores = getScoresFromSubmissionsByRubricId(submissions, mapping.rubric_id)
-    if (scores.length === 0) {
-        throw new Error('No rubric scores found for mapped assignment/rubric. Re-select the Canvas target for this row and try again.')
+    if (!mapperState.settingsSnapshot) {
+        throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Options and review the rules.'}`)
+    }
+
+    let actualOutcomeName = BsdScoreConversion.normalizeOutcomeName(rubric.alt_code)
+    let requestedOutcomeName = BsdScoreConversion.normalizeOutcomeName(mapping.outcome_name)
+    if (requestedOutcomeName && requestedOutcomeName !== actualOutcomeName) {
+        throw new Error('The mapped Canvas target changed after preview. Refresh the mapper and try again.')
     }
 
     if (!synergy_env_ready()) {
@@ -2563,13 +2485,12 @@ async function runMappingPaste(mapping) {
         throw new Error('Synergy grade detail toggles are not ready yet. Try again.')
     }
 
-    let use_cgr_flag = rubric.alt_code.includes('BLT')
     let result = await paste_scores_to_column(
-        scores,
+        submissions,
         mapping.col_index,
-        mapperState.roundUpFrom,
-        mapperState.missingPref,
-        use_cgr_flag
+        mapping.rubric_id,
+        actualOutcomeName,
+        mapperState.settingsSnapshot
     )
 
     return result
@@ -2585,14 +2506,11 @@ async function pasteSingleRow(row, skipReload = false) {
         }
         status.css('color', '#b4f7fe').text('Pasting...')
         let result = await runMappingPaste(mapping)
-        let statusText = `Done: ${result.pushed}/${result.matched} pushed`
-        let skippedIdentical = Number(result && result.skipped_identical ? result.skipped_identical : 0)
-        if (skippedIdentical > 0) {
-            statusText += `, ${skippedIdentical} unchanged`
-        }
-        status.css('color', '#b4f7fe').text(statusText)
+        status.css('color', '#b4f7fe').text(formatPasteResultSummary(result))
+        return result
     } catch (e) {
         status.css('color', '#f9b1b1').text(`Error: ${e.message}`)
+        return null
     }
 }
 
@@ -2605,10 +2523,23 @@ async function pasteAllMappings() {
 
     await loadMapperStateFromStorage()
     setMapperStatus(`Pasting ${rows.length} mapping row(s)...`)
+    let totals = { pushed: 0, matched: 0 }
+    let failures = 0
     for (let i = 0; i < rows.length; i++) {
-        await pasteSingleRow($(rows[i]), true)
+        let result = await pasteSingleRow($(rows[i]), true)
+        if (!result) {
+            failures += 1
+            continue
+        }
+        ;['pushed', 'matched', 'skipped_identical', 'user_skipped', 'synthetic_missing', 'invalid_value', 'ambiguous_id', 'blank_student_ids', 'failed_injection'].forEach((key) => {
+            totals[key] = Number(totals[key] || 0) + Number(result[key] || 0)
+        })
     }
-    setMapperStatus(`Paste run complete for ${rows.length} mapping row(s).`)
+    let statusText = formatPasteResultSummary(totals, 'Paste run complete')
+    if (failures > 0) {
+        statusText += `, ${failures} mapping failed`
+    }
+    setMapperStatus(statusText, failures > 0)
 }
 
 function initializeMapperPanel() {
@@ -2641,8 +2572,14 @@ function myListener(request, sender, sendResponse) {
         return false
     }
 
+    if (request.from == 'background.js' && request.to == 'synergy.js' && request.title == 'score_settings_error') {
+        window.alert(`BSD Grade Sync could not paste. ${String(request.error || 'Review Score Conversion Rules in Options.')}`)
+        sendResponse('Score settings error displayed.')
+        return false
+    }
+
     if (request.from == 'background.js' && request.to == 'synergy.js' && request.title == 'synergy_paste') {
-        let scores = request.attachment || []
+        let submissions = request.attachment || []
         ;(async () => {
             try {
                 if (!synergy_env_ready()) {
@@ -2653,15 +2590,17 @@ function myListener(request, sender, sendResponse) {
                     return
                 }
 
-                let result = await synergy_paste(scores, request.roundUpFrom, request.missingPref, request.use_cgr)
-                let statusText = `Synergy paste complete: ${result.pushed}/${result.matched} pushed.`
-                let skippedIdentical = Number(result && result.skipped_identical ? result.skipped_identical : 0)
-                if (skippedIdentical > 0) {
-                    statusText += ` ${skippedIdentical} unchanged.`
-                }
-                let skippedTarget = Number(result && result.skipped_target ? result.skipped_target : 0)
-                if (skippedTarget > 0) {
-                    statusText += ` ${skippedTarget} skipped in current section.`
+                let result = await synergy_paste(
+                    submissions,
+                    request.rubricId,
+                    request.outcomeName,
+                    request.settingsSnapshot
+                )
+                let statusText = formatPasteResultSummary(result, 'Synergy paste complete')
+                if (mapperQuery('#bsd-mapper-panel').length > 0) {
+                    setMapperStatus(statusText, Number(result.invalid_score || 0) > 0 || Number(result.blank_student_ids || 0) > 0 || Number(result.failed_injection || 0) > 0)
+                } else if (Number(result.invalid_score || 0) > 0 || Number(result.blank_student_ids || 0) > 0 || Number(result.failed_injection || 0) > 0) {
+                    window.alert(`BSD Grade Sync completed with warnings. ${statusText}`)
                 }
                 sendResponse(statusText)
             } catch (e) {
@@ -2780,12 +2719,15 @@ function myListener(request, sender, sendResponse) {
                 let mapping = request.mapping || {}
                 await loadMapperStateFromStorage()
 
-                if (Object.prototype.hasOwnProperty.call(request, 'roundUpFrom')) {
-                    mapperState.roundUpFrom = normalizeRoundUpFromValue(request.roundUpFrom, mapperState.roundUpFrom)
+                let snapshotResult = BsdScoreConversion.validateSettingsSnapshot(request.settingsSnapshot)
+                if (!snapshotResult.ok) {
+                    throw new Error(`Score conversion settings are invalid: ${snapshotResult.error}`)
                 }
-                if (Object.prototype.hasOwnProperty.call(request, 'missingPref')) {
-                    mapperState.missingPref = normalizeMissingPrefValue(request.missingPref, mapperState.missingPref)
-                }
+                mapperState.settingsSnapshot = snapshotResult.snapshot
+                mapperState.settingsError = ''
+                mapperState.roundUpFrom = snapshotResult.snapshot.roundUpFrom
+                mapperState.missingPref = snapshotResult.snapshot.missingPref
+                mapperState.scoreConversionConfig = snapshotResult.snapshot.config
 
                 let result = await runMappingPaste(mapping)
                 sendResponse({
@@ -2818,7 +2760,11 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
         has_mapper_changes = Boolean(changes.assignments || changes.submissionsByAssignment || changes[mapperStorageKey])
     }
     if (areaName === 'sync') {
-        has_mapper_changes = Boolean(changes.roundUpFrom || changes.missingPref)
+        has_mapper_changes = Boolean(
+            changes.roundUpFrom ||
+            changes.missingPref ||
+            changes[BsdScoreConversion.STORAGE_KEY]
+        )
     }
     if (has_mapper_changes) {
         if (mapperQuery('#bsd-mapper-panel').length === 0) {

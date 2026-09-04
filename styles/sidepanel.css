@@ -381,10 +381,21 @@
 
 #bsd-sidepanel .bsd-panel-settings {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: center;
     margin-bottom: 10px;
+}
+
+#bsd-sidepanel #bsd-open-options {
+    min-height: 28px;
+    padding: 4px 8px;
+    white-space: nowrap;
+}
+
+#bsd-sidepanel .bsd-score-table-preview-error {
+    background: rgba(217, 83, 79, 0.18);
+    color: #ffd1cf;
 }
 
 #bsd-sidepanel .bsd-paste-settings-prefix {

@@ -1,50 +1,75 @@
-<!DOCTYPE html>
-<html>
-  <head>
-      <title>BSD Grade Sync::Options Menu</title>
-      <script src="scripts/jquery-3.6.3.min.js"></script>
-      <script src="scripts/jquery-ui.js"></script>
-      <link rel="stylesheet" href="scripts/jquery-ui.css" />
-      <link rel="stylesheet" href="styles/popup.css" />
-      <style>
-        #back {
-          margin-left: 20px;
-          background-color: #ad39cd;
-        }
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>BSD Grade Sync: Options</title>
+    <script src="scripts/jquery-3.6.3.min.js"></script>
+    <script src="scripts/jquery-ui.js"></script>
+    <script src="scripts/score-conversion.js"></script>
+    <link rel="stylesheet" href="scripts/jquery-ui.css">
+    <link rel="stylesheet" href="styles/options.css">
+</head>
+<body>
+    <main class="options-shell">
+        <header>
+            <h1>BSD Grade Sync Options</h1>
+            <p>Configure how Canvas rubric scores become Synergy grade values.</p>
+        </header>
 
-        button {
-          margin-top: 20px;
-          margin-bottom: 20px;
-        }
-      </style>
-  </head>
-  <body>
-    <h1>BSD Grade Sync:: Options Page</h1>
+        <section class="options-section" aria-labelledby="fallback-title">
+            <h2 id="fallback-title">Fallback and missing scores</h2>
+            <p>These settings apply when no score-conversion rule matches, or when Canvas has no usable rubric score.</p>
 
-    <h2>Mark rounding</h2>
-    <p>
-      <label for="amount">Round up if decimal is at least: </label>
-      <input type="number" id="amount" style="border:0; color:#008cff; font-weight:bold; width: 100px; height: 2pc;">
-    </p>
-     
-    <div id="rounding"></div>
+            <div class="options-field options-rounding-field">
+                <label for="amount">For unmatched outcomes, round up when the decimal is at least</label>
+                <input type="number" id="amount" min="0.01" max="0.99" step="0.01">
+                <div id="rounding"></div>
+                <div id="explanation" class="options-help"></div>
+            </div>
 
-    <div id="explanation"></div>
+            <fieldset id="missing" class="options-fieldset">
+                <legend>Canvas missing, blank, or unmatched score that rounds to zero</legend>
+                <label><input type="radio" name="missing" value="comment"> Comment (Mi)</label>
+                <label><input type="radio" name="missing" value="score"> Score (N)</label>
+                <label><input type="radio" name="missing" value="skip"> Skip</label>
+            </fieldset>
+            <p class="options-help">A numeric zero covered by a conversion rule is a real score. For the BSD default rule, zero converts to E unless Canvas explicitly marks it missing.</p>
+        </section>
 
-    <div id="missing">
-      <h2>Canvas Assignments with scores of 0 or Missing</h2><p>When Canvas assignment is marked <b>missing</b> or has a score of <b>0</b>, what should be pasted in Synergy?</p>
-      <input type="radio" id="cmt" name="missing" value="comment" /><label for="cmt">Comment ("Mi")</label>
-      <input type="radio" id="scr" name="missing" value="score" /><label for="scr">Score (N or R)</label>
-      <input type="radio" id="skip" name="missing" value="skip" /><label for="skip" checked=checked>Skip</label>
-      
-    </div>
-    <div id="status"></div>
-    
-    <button id="save">Save</button>
+        <section class="options-section" aria-labelledby="rules-title">
+            <div class="options-section-heading">
+                <div>
+                    <h2 id="rules-title">Score conversion rules</h2>
+                    <p>The first enabled rule matching the Canvas outcome name is used.</p>
+                </div>
+                <div class="options-toolbar">
+                    <button id="add-rule" type="button">Add rule</button>
+                    <button id="reset-rules" type="button" class="secondary">Reset to BSD defaults</button>
+                </div>
+            </div>
 
-    <div><button id="back"></button></div>
+            <div id="rules-warning" class="options-warning" role="status"></div>
+            <div id="rules-empty" class="options-empty">No conversion rules. Unmatched scores will use fallback rounding.</div>
+            <div id="rules-list"></div>
 
+            <div class="options-preview" aria-labelledby="preview-title">
+                <h3 id="preview-title">Test the current rules</h3>
+                <div class="options-preview-fields">
+                    <label>Canvas outcome name <input id="preview-outcome" type="text" value="SEC.SFS.EXAMPLE"></label>
+                    <label>Canvas score <input id="preview-score" type="text" inputmode="decimal" value="3.5"></label>
+                </div>
+                <div id="preview-result" class="options-preview-result" aria-live="polite"></div>
+            </div>
+        </section>
+
+        <div id="status" class="options-status" aria-live="polite"></div>
+        <div class="options-actions">
+            <button id="save" type="button" class="primary">Save options</button>
+            <button id="back" type="button" class="secondary"></button>
+        </div>
+    </main>
 
     <script src="scripts/options.js"></script>
-  </body>
+</body>
 </html>

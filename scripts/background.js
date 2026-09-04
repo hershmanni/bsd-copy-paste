@@ -1,3 +1,5 @@
+importScripts('score-conversion.js')
+
 // TODO
 // update contextMenu persistence...
 
@@ -37,7 +39,7 @@ function sendMessageToTab(tabId, message) {
 async function ensureSynergyContentScript(tabId) {
     await chrome.scripting.executeScript({
         target: { tabId: tabId },
-        files: ['scripts/jquery-3.6.3.min.js', 'scripts/synergy.js']
+        files: ['scripts/jquery-3.6.3.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js']
     })
 }
 
@@ -230,6 +232,21 @@ async function getMissingPref() {
     return p
 }
 
+async function getScoreSettingsSnapshot() {
+    let items = await chrome.storage.sync.get([
+        'roundUpFrom',
+        'missingPref',
+        BsdScoreConversion.STORAGE_KEY
+    ])
+    let result = BsdScoreConversion.createSettingsSnapshot(items, {
+        configPresent: Object.prototype.hasOwnProperty.call(items, BsdScoreConversion.STORAGE_KEY)
+    })
+    if (!result.ok) {
+        throw new Error(`Score conversion settings are invalid: ${result.error}`)
+    }
+    return result.snapshot
+}
+
 function getAssignmentIdFromSubmissions(submissions) {
     if (!submissions || submissions.length === 0) {
         return null
@@ -278,94 +295,6 @@ const getRubric = (assignment, rubric_id) => {
         }  
     })
     return(rubric)
-}
-
-function getScoresFromSubmissionsByRubricId(submissions, rubric_id) {
-    // submissions objects.keys = {assign_id, canvas_id, excused, grading_per, late, rubric_assessment{}, synergy_id}
-    if (Object.keys(submissions).length == 0) {
-        console.log(`No submissions`)
-        return null
-    }
-    let scores = []
-    submissions.forEach((s) => {
-        let score = {}
-        try {
-            if ('rubric_assessment' in s) {
-                Object.keys(s.rubric_assessment).forEach((r) => {
-                    if (r == rubric_id) {
-
-                        // console.log(`s.rubric_assessment[r] has keys ${Object.keys(s.rubric_assessment[r])}`)
-
-                        let points = ''
-                        if (Object.keys(s.rubric_assessment[r]).includes('points')) {
-                            points = s.rubric_assessment[r].points
-                        } else {
-                            console.log(`Student ${s.canvas_id} / ${s.synergy_id} has no points for rubric_id ${r}`)
-                            console.log('submission:',s)
-                        }
-                        let rubricMissing = points === '' || points == null
-
-                        score = {
-                            'synergy_id': s.synergy_id,
-                            'rubric_id' : rubric_id,
-                            'score': points,
-                            'short_name': s.short_name,
-                            'excused': s.excused,
-                            'late' : s.late,
-                            // Treat blank rubric points as missing so Missing/zero preference applies.
-                            'missing': Boolean(s.missing || rubricMissing),
-                            'course_id': s.course_id,
-                            'canvas_id': s.canvas_id,
-                            'assign_id': s.assign_id,
-                            'grading_per': s.grading_per,
-                        }
-                    }
-                })
-            } else if (s.excused || s.missing) {
-                score = {
-                    'synergy_id': s.synergy_id,
-                    'rubric_id' : rubric_id,
-                    'score': '',
-                    'short_name': s.short_name,
-                    'excused': s.excused,
-                    'late' : s.late,
-                    'missing': s.missing,
-                    'course_id': s.course_id,
-                    'canvas_id': s.canvas_id,
-                    'assign_id': s.assign_id,
-                    'grading_per': s.grading_per,
-                }    
-            }
-        } catch (e) {
-            console.log(`Error on score extract ${e}`)
-            console.log(s)
-        }
-        if (Object.keys(score).length > 0) {
-            scores.push(score)
-        }
-    })
-
-    return scores
-}
-
-// needs to convert 1, 2, 3 and 1.33, 2.66/7 (?), 4 scores
-const use_cgr = (scores, roundUpFrom) => {
-    console.log(`Converting scores to CI, G, R behavior scores.`)
-    scores.forEach((s) =>{
-        let before = s.score
-        if (s.score == '') {
-            // pass
-        } else if (s.score < 1+roundUpFrom) {
-            s.score = 'R'
-        } else if (s.score < 2+roundUpFrom) {
-            s.score = 'G'
-        } else if (s.score >= 2+roundUpFrom) {
-            s.score = 'CI'
-        }
-        let after = s.score
-        console.log(`cgr converted ${before} to ${after}`)
-    })
-    return(scores)
 }
 
 async function bg_get_submissions() {
@@ -1667,33 +1596,24 @@ function bg_syn_get_score_table_preview(colIndexes) {
     }
 }
 
-async function call_syn_paste(tabId, submissions, rubric_id, convert_scores_to_cgr) {
-    console.log(`call_syn_paste received: tabId, submissions, rubric_id, convert_scores_to_cgr:`, tabId, submissions, rubric_id, convert_scores_to_cgr)
+async function call_syn_paste(tabId, submissions, rubricId, outcomeName) {
+    console.log('call_syn_paste received:', { tabId, rubricId, outcomeName })
 
-    let scores = getScoresFromSubmissionsByRubricId(submissions, rubric_id)
-    if (!scores || scores.length === 0) {
-        console.log(`No scores available for rubric ${rubric_id}; skipping paste request`)
+    if (!Array.isArray(submissions) || submissions.length === 0) {
+        console.log(`No submissions available for rubric ${rubricId}; skipping paste request`)
         return
     }
-
-    let roundUpFrom = await getRoundingDecimal()
-    let missingPref = await getMissingPref()
-
-    console.log(`bg call_syn_paste, roundUpFrom (${roundUpFrom})`)
-    // unfortunately this call is proceeding without getting the roundingDecimall... consider using then and wrapping.
-    if (convert_scores_to_cgr) {
-        scores = use_cgr(scores, roundUpFrom)
-    }
+    let settingsSnapshot = await getScoreSettingsSnapshot()
 
     let my_message = {
         from: 'background.js',
         to: 'synergy.js',
         title: 'synergy_paste',
         body: 'Please paste values now',
-        roundUpFrom: roundUpFrom,
-        missingPref: missingPref,
-        use_cgr: convert_scores_to_cgr,
-        attachment: scores
+        rubricId: String(rubricId),
+        outcomeName: String(outcomeName || ''),
+        settingsSnapshot: settingsSnapshot,
+        attachment: submissions
     }
 
     chrome.tabs.sendMessage(tabId, my_message, (response) => {
@@ -1701,7 +1621,7 @@ async function call_syn_paste(tabId, submissions, rubric_id, convert_scores_to_c
             console.log(`sendMessage to tab ${tabId} failed: ${chrome.runtime.lastError.message}`)
             return
         }
-        console.log(`bg asked tab ${tabId} for paste with ${scores.length} scores and heard: ${response}`)
+        console.log(`bg asked tab ${tabId} for paste with ${submissions.length} submissions and heard: ${response}`)
     })
 }
 
@@ -1742,13 +1662,15 @@ function contextListener(info, tab) {
                     console.log(`Context click ignored because rubric ${rubric_id} was not found`)
                     return
                 }
-                let rubric_text = rubric.alt_code
-                // console.log(rubric_text)
-                let convert_scores_to_cgr = false
-                if  (rubric_text.includes('BLT')) {
-                    convert_scores_to_cgr = true
-                }
-                call_syn_paste(tab.id, submissions, rubric_id, convert_scores_to_cgr)
+                call_syn_paste(tab.id, submissions, rubric_id, rubric.alt_code).catch((error) => {
+                    console.log('Context-menu paste could not start:', error)
+                    sendMessageToTab(tab.id, {
+                        from: 'background.js',
+                        to: 'synergy.js',
+                        title: 'score_settings_error',
+                        error: error && error.message ? error.message : String(error)
+                    }).catch(() => {})
+                })
             }
         })
     })

@@ -1,0 +1,256 @@
+:root {
+    color-scheme: light;
+    font-family: Arial, Helvetica, sans-serif;
+    color: #17202a;
+    background: #f4f6f8;
+}
+
+body {
+    margin: 0;
+}
+
+.options-shell {
+    width: min(1080px, calc(100% - 32px));
+    margin: 24px auto 48px;
+}
+
+h1,
+h2,
+h3,
+p {
+    margin-top: 0;
+}
+
+.options-section {
+    margin-top: 20px;
+    padding: 20px;
+    border: 1px solid #cbd5df;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 2px 8px rgba(23, 32, 42, 0.06);
+}
+
+.options-section-heading,
+.options-toolbar,
+.options-actions,
+.rule-heading,
+.rule-actions,
+.band-row,
+.options-preview-fields {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.options-section-heading,
+.rule-heading {
+    justify-content: space-between;
+}
+
+.options-field,
+.options-fieldset {
+    margin-top: 16px;
+}
+
+.options-field label,
+.rule-field label,
+.options-preview label {
+    display: block;
+    margin-bottom: 5px;
+    font-weight: 600;
+}
+
+.options-fieldset {
+    padding: 14px;
+    border: 1px solid #cbd5df;
+    border-radius: 7px;
+}
+
+.options-fieldset label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 8px 18px 0 0;
+}
+
+input[type="text"],
+input[type="number"],
+select {
+    box-sizing: border-box;
+    min-height: 36px;
+    padding: 7px 9px;
+    border: 1px solid #9aa8b5;
+    border-radius: 5px;
+    background: #fff;
+    color: inherit;
+}
+
+input[type="text"],
+select {
+    width: 100%;
+}
+
+#amount {
+    width: 90px;
+}
+
+#rounding {
+    width: min(520px, 90%);
+    margin: 16px 8px 12px;
+}
+
+button {
+    min-height: 36px;
+    padding: 7px 13px;
+    border: 1px solid #52606d;
+    border-radius: 5px;
+    background: #eef2f5;
+    color: #17202a;
+    cursor: pointer;
+}
+
+button:hover {
+    filter: brightness(0.97);
+}
+
+button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+button.primary {
+    border-color: #006eb8;
+    background: #007ac3;
+    color: #fff;
+}
+
+button.danger {
+    border-color: #b42318;
+    color: #8f1d14;
+}
+
+.options-help {
+    margin-top: 8px;
+    color: #52606d;
+    font-size: 0.92rem;
+}
+
+.options-warning,
+.options-status {
+    min-height: 22px;
+    margin-top: 14px;
+}
+
+.options-warning {
+    color: #8a4b00;
+}
+
+.options-status.error,
+.rule-error {
+    color: #b42318;
+}
+
+.options-status.success {
+    color: #08783e;
+}
+
+.options-empty {
+    margin-top: 16px;
+    padding: 16px;
+    border: 1px dashed #9aa8b5;
+    border-radius: 7px;
+    color: #52606d;
+}
+
+.rule-card {
+    margin-top: 16px;
+    padding: 16px;
+    border: 1px solid #aebbc6;
+    border-left: 5px solid #007ac3;
+    border-radius: 8px;
+    background: #fbfcfd;
+}
+
+.rule-card.rule-disabled {
+    border-left-color: #8b98a5;
+    opacity: 0.78;
+}
+
+.rule-title {
+    margin: 0;
+    font-size: 1.08rem;
+}
+
+.rule-grid,
+.rescale-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.rule-field-wide {
+    grid-column: 1 / -1;
+}
+
+.conversion-editor {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid #d8e0e7;
+}
+
+.band-row {
+    margin-top: 8px;
+}
+
+.band-row input {
+    width: 150px;
+}
+
+.band-description {
+    min-width: 165px;
+    color: #52606d;
+}
+
+.options-preview {
+    margin-top: 20px;
+    padding: 16px;
+    border-radius: 8px;
+    background: #edf6fc;
+}
+
+.options-preview-fields label {
+    flex: 1;
+}
+
+.options-preview-result {
+    margin-top: 12px;
+    font-weight: 600;
+}
+
+.options-actions {
+    margin-top: 20px;
+}
+
+@media (max-width: 720px) {
+    .options-section-heading,
+    .rule-heading,
+    .options-preview-fields {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .rule-grid,
+    .rescale-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .rule-field-wide {
+        grid-column: auto;
+    }
+
+    .band-row {
+        align-items: stretch;
+        flex-direction: column;
+    }
+}

@@ -1,6 +1,6 @@
 {
   "name": "BSD Grade Sync",
-  "version": "1.209",
+  "version": "1.210",
   "manifest_version": 3,
   "description": "Copy grades from Canvas to Synergy!",
   "action": {
@@ -28,7 +28,7 @@
    "content_scripts": [
   {
     "matches": ["https://synergy.beaverton.k12.or.us/*","https://syntrn.beaverton.k12.or.us/*"],
-    "js": ["scripts/jquery-3.6.3.min.js","scripts/synergy.js"],
+    "js": ["scripts/jquery-3.6.3.min.js","scripts/score-conversion.js","scripts/synergy.js"],
     "run_at": "document_start"
   }]
 }

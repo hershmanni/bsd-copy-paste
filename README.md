@@ -3,7 +3,15 @@ Chrome extension to provide copy>paste for BSD teachers from Canvas to Synergy. 
 
 This extension uses the Canvas API to fetch outcome_rollups, assignments, submissions and students from canvas. The extension uses the student data to match student's canvas user_id with their synergy student_id and update all submissions results to include their synergy_id. Submissions results consist of the set of available outcome scores for each student on a given assignment.
 
-Once Canvas data is fetched it is updated and sent to service_worker (background.js) which requests the creation of a contextMenu available when the user clicks into a cell in Synergy gradebook. The context menu allows the user to choose the Academic Learning Target (ALT) from which to enter scores. The 'paste' function ensures a match between the synergy_id's. Unmatched scores on either side will have no effect on the paste.
+Once Canvas data is fetched it is updated and sent to service_worker (background.js) which requests the creation of a contextMenu available when the user clicks into a cell in Synergy gradebook. The context menu allows the user to choose the Academic Learning Target (ALT) from which to enter scores. Paste is scoped to students visible in the current Synergy section and matches records by `synergy_id`; students without a matching Canvas record follow the configured missing-score preference.
+
+## Score conversion rules
+
+The Options page provides ordered rules for converting Canvas rubric scores before they are pasted. Rules can match a Canvas outcome name by starts-with, contains, ends-with, or exact match. Supported conversions are continuous rescaling, continuous-to-discrete numeric, and continuous-to-discrete text.
+
+The default BSD rule matches outcome names that start with `SEC.SFS` and converts scores as follows: below 2 is `E`, below 3 is `G`, below 4 is `P`, and 4 or above is `I`. A numeric zero covered by this rule becomes `E` unless Canvas explicitly marks the record missing.
+
+When no rule matches, the existing decimal-rounding preference is used. Missing or blank Canvas scores can be skipped, entered as the comment `Mi`, or entered as `N`.
 
 # Active Development
 
@@ -13,7 +21,7 @@ Once Canvas data is fetched it is updated and sent to service_worker (background
 # Changelog
 v1.105 Brings back Options page and allows teachers to choose what to paste for **missing** Canvas assignments. On the **Options** screen you can select one of three choices for how to handle missing/zero scores from Canvas:
 * Comment -- Erases existing mark and enters "Mi !ex"
-* Score -- Enters either "N !ex" or "R !ex" 
+* Score -- Enters either "N !ex" or "R !ex" (historical v1.105 behavior; removed in v1.210)
 * Skip -- Does not paste anything into the cell (if you fill down scores first the paste will ignore students with **missing** or **0** in Canvas)
 
 v1.104 updates popup providing a table showing all rubric scores, points, missing, late, and excused values available for paste. This is intended to help teachers understand what will be pasted and speed up any troubleshooting if a paste does not go as intended. If the extension doesn't seem to be working for you this table might help with determining if properly formatted **rubric scores** exist for students on a given assignment in Canvas.

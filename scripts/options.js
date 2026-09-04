@@ -1,100 +1,476 @@
-// Saves options to chrome.storage
-function updateExplanation(value) {
-    let example = Math.round((2 + value)*100)/100
-    let example_result = 3
-    let example_2 = Math.round((2 + value - 0.01)*100)/100
-    $('#explanation').html(`<p>With this value set, a score of <b>${example}</b> will round to <b>${example_result}</b>. And a score of <b>${example_2}</b> will round to <b>2</b>.</p>`)
+let draftConfig = BsdScoreConversion.getDefaultConfig()
+let loadedConfigError = ''
+
+function cloneValue(value) {
+    return JSON.parse(JSON.stringify(value))
 }
 
-$(function() {
-    $("#rounding").slider({
-        value:0.5,
+function escapeHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;')
+}
+
+function uniqueRuleId() {
+    let suffix = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    return `rule-${suffix}`
+}
+
+function defaultConversion(type) {
+    if (type === 'continuous_to_continuous') {
+        return {
+            type: type,
+            inputMin: 0,
+            inputMax: 4,
+            outputStart: 0,
+            outputEnd: 4,
+            clamp: true,
+            decimalPlaces: 2
+        }
+    }
+    return {
+        type: type,
+        bands: [{ upperExclusive: 2, output: type === 'continuous_to_discrete_text' ? 'L' : 1 }],
+        otherwise: type === 'continuous_to_discrete_text' ? 'H' : 2
+    }
+}
+
+function defaultRule() {
+    return {
+        id: uniqueRuleId(),
+        label: 'New score conversion',
+        enabled: true,
+        match: { operator: 'starts_with', value: '' },
+        conversion: defaultConversion('continuous_to_discrete_text')
+    }
+}
+
+function updateExplanation(value) {
+    let normalized = BsdScoreConversion.normalizeRoundUpFrom(value, 0.5)
+    let example = Math.round((2 + normalized) * 100) / 100
+    let below = Math.round((2 + normalized - 0.01) * 100) / 100
+    $('#explanation').text(`With this fallback, ${below} rounds to 2 and ${example} rounds to 3.`)
+}
+
+function setStatus(message, kind = '') {
+    $('#status')
+        .removeClass('error success')
+        .addClass(kind)
+        .text(String(message || ''))
+}
+
+function matcherOptions(selected) {
+    let options = [
+        ['starts_with', 'Starts with'],
+        ['contains', 'Contains'],
+        ['ends_with', 'Ends with'],
+        ['exact', 'Exact match']
+    ]
+    return options.map(([value, label]) => (
+        `<option value="${value}"${selected === value ? ' selected' : ''}>${label}</option>`
+    )).join('')
+}
+
+function conversionOptions(selected) {
+    let options = [
+        ['continuous_to_continuous', 'Continuous to continuous (rescale)'],
+        ['continuous_to_discrete_numeric', 'Continuous to discrete numeric'],
+        ['continuous_to_discrete_text', 'Continuous to discrete text']
+    ]
+    return options.map(([value, label]) => (
+        `<option value="${value}"${selected === value ? ' selected' : ''}>${label}</option>`
+    )).join('')
+}
+
+function renderRescaleEditor(conversion) {
+    return `
+        <div class="rescale-grid">
+            <div class="rule-field"><label>Canvas minimum</label><input class="rescale-input-min" aria-label="Canvas minimum" type="number" step="any" value="${escapeHtml(conversion.inputMin)}"></div>
+            <div class="rule-field"><label>Canvas maximum</label><input class="rescale-input-max" aria-label="Canvas maximum" type="number" step="any" value="${escapeHtml(conversion.inputMax)}"></div>
+            <div class="rule-field"><label>Synergy start</label><input class="rescale-output-start" aria-label="Synergy start" type="number" step="any" value="${escapeHtml(conversion.outputStart)}"></div>
+            <div class="rule-field"><label>Synergy end</label><input class="rescale-output-end" aria-label="Synergy end" type="number" step="any" value="${escapeHtml(conversion.outputEnd)}"></div>
+            <div class="rule-field"><label>Decimal places (0-6)</label><input class="rescale-decimals" aria-label="Decimal places" type="number" min="0" max="6" step="1" value="${escapeHtml(conversion.decimalPlaces)}"></div>
+            <div class="rule-field"><label><input class="rescale-clamp" type="checkbox"${conversion.clamp !== false ? ' checked' : ''}> Clamp scores to the Canvas input range</label></div>
+        </div>
+        <p class="options-help">When clamp is off, scores outside the Canvas range are extrapolated linearly.</p>
+    `
+}
+
+function renderDiscreteEditor(conversion) {
+    let isText = conversion.type === 'continuous_to_discrete_text'
+    let outputType = isText ? 'text' : 'number'
+    let bands = Array.isArray(conversion.bands) ? conversion.bands : []
+    let bandHtml = bands.map((band, bandIndex) => `
+        <div class="band-row" data-band-index="${bandIndex}">
+            <span class="band-description">Canvas score &lt;</span>
+            <input class="band-upper" type="number" step="any" aria-label="Exclusive upper bound" value="${escapeHtml(band.upperExclusive)}">
+            <span>paste</span>
+            <input class="band-output" type="${outputType}" step="any" aria-label="Band output" value="${escapeHtml(band.output)}">
+            <button type="button" class="remove-band danger">Remove band</button>
+        </div>
+    `).join('')
+    return `
+        <div class="bands-list">${bandHtml}</div>
+        <button type="button" class="add-band">Add threshold</button>
+        <div class="band-row otherwise-row">
+            <span class="band-description">All remaining scores</span>
+            <span>paste</span>
+            <input class="otherwise-output" type="${outputType}" step="any" aria-label="Otherwise output" value="${escapeHtml(conversion.otherwise)}">
+        </div>
+        <p class="options-help">Thresholds must increase from top to bottom. A score equal to a threshold continues to the next row.</p>
+    `
+}
+
+function renderRule(rule, index) {
+    let conversion = rule.conversion || defaultConversion('continuous_to_discrete_text')
+    let conversionEditor = conversion.type === 'continuous_to_continuous'
+        ? renderRescaleEditor(conversion)
+        : renderDiscreteEditor(conversion)
+    return `
+        <article class="rule-card${rule.enabled === false ? ' rule-disabled' : ''}" data-rule-index="${index}">
+            <div class="rule-heading">
+                <h3 class="rule-title">${escapeHtml(rule.label || `Rule ${index + 1}`)}</h3>
+                <div class="rule-actions">
+                    <label><input class="rule-enabled" type="checkbox"${rule.enabled !== false ? ' checked' : ''}> Enabled</label>
+                    <button type="button" class="move-rule-up"${index === 0 ? ' disabled' : ''} aria-label="Move rule up">Up</button>
+                    <button type="button" class="move-rule-down"${index === draftConfig.rules.length - 1 ? ' disabled' : ''} aria-label="Move rule down">Down</button>
+                    <button type="button" class="delete-rule danger">Delete</button>
+                </div>
+            </div>
+            <div class="rule-grid">
+                <div class="rule-field rule-field-wide"><label>Rule name</label><input class="rule-label" aria-label="Rule name" type="text" maxlength="100" value="${escapeHtml(rule.label)}"></div>
+                <div class="rule-field"><label>Canvas outcome name</label><select class="rule-operator" aria-label="Canvas outcome match mode">${matcherOptions(rule.match && rule.match.operator)}</select></div>
+                <div class="rule-field"><label>Match text</label><input class="rule-match-value" aria-label="Canvas outcome match text" type="text" maxlength="200" value="${escapeHtml(rule.match && rule.match.value)}"></div>
+                <div class="rule-field rule-field-wide"><label>Conversion</label><select class="rule-conversion-type" aria-label="Conversion type">${conversionOptions(conversion.type)}</select></div>
+            </div>
+            <div class="conversion-editor">${conversionEditor}</div>
+            <div class="rule-error" aria-live="polite"></div>
+        </article>
+    `
+}
+
+function renderRules() {
+    let rules = Array.isArray(draftConfig.rules) ? draftConfig.rules : []
+    $('#rules-empty').toggle(rules.length === 0)
+    $('#rules-list').html(rules.map(renderRule).join(''))
+    updateBandDescriptions()
+    updateValidationAndPreview()
+}
+
+function updateBandDescriptions() {
+    $('#rules-list .rule-card').each((_, cardElement) => {
+        let previousBound = ''
+        $(cardElement).find('.band-row[data-band-index]').each((__, bandElement) => {
+            let band = $(bandElement)
+            let description = previousBound
+                ? `${previousBound} ≤ Canvas score <`
+                : 'Canvas score <'
+            band.find('.band-description').text(description)
+            previousBound = String(band.find('.band-upper').val() || '').trim()
+        })
+    })
+}
+
+function syncDraftFromDom() {
+    let nextRules = []
+    $('#rules-list .rule-card').each((_, cardElement) => {
+        let card = $(cardElement)
+        let index = Number(card.attr('data-rule-index'))
+        let previous = draftConfig.rules[index] || defaultRule()
+        let type = String(card.find('.rule-conversion-type').val() || '')
+        let conversion
+        if (type === 'continuous_to_continuous') {
+            conversion = {
+                type: type,
+                inputMin: card.find('.rescale-input-min').val(),
+                inputMax: card.find('.rescale-input-max').val(),
+                outputStart: card.find('.rescale-output-start').val(),
+                outputEnd: card.find('.rescale-output-end').val(),
+                clamp: card.find('.rescale-clamp').prop('checked'),
+                decimalPlaces: card.find('.rescale-decimals').val()
+            }
+        } else {
+            let bands = []
+            card.find('.band-row[data-band-index]').each((__, bandElement) => {
+                let band = $(bandElement)
+                bands.push({
+                    upperExclusive: band.find('.band-upper').val(),
+                    output: band.find('.band-output').val()
+                })
+            })
+            conversion = {
+                type: type,
+                bands: bands,
+                otherwise: card.find('.otherwise-output').val()
+            }
+        }
+        nextRules.push({
+            id: previous.id,
+            label: String(card.find('.rule-label').val() || ''),
+            enabled: card.find('.rule-enabled').prop('checked'),
+            match: {
+                operator: String(card.find('.rule-operator').val() || ''),
+                value: String(card.find('.rule-match-value').val() || '')
+            },
+            conversion: conversion
+        })
+    })
+    draftConfig = { schemaVersion: BsdScoreConversion.CONFIG_SCHEMA_VERSION, rules: nextRules }
+}
+
+function currentFallbackValues() {
+    return {
+        roundUpFrom: BsdScoreConversion.normalizeRoundUpFrom($('#amount').val(), 0.5),
+        missingPref: String($('#missing input[name="missing"]:checked').val() || 'skip')
+    }
+}
+
+function validateDraft() {
+    syncDraftFromDom()
+    let result = BsdScoreConversion.validateConfig(draftConfig)
+    $('.rule-error').text('')
+    if (!result.ok) {
+        let match = String(result.error || '').match(/^rules\[(\d+)\]/)
+        if (match) {
+            $(`.rule-card[data-rule-index="${match[1]}"] .rule-error`).text(result.error)
+        }
+        return result
+    }
+    draftConfig = result.config
+    return result
+}
+
+function updateValidationAndPreview() {
+    if (loadedConfigError) {
+        $('#rules-warning').text(loadedConfigError)
+        $('#preview-result').text(`Cannot preview until the stored rules are repaired: ${loadedConfigError}`)
+        return
+    }
+    let validation = validateDraft()
+    if (!validation.ok) {
+        $('#rules-warning').text(validation.error)
+        $('#preview-result').text(`Cannot preview: ${validation.error}`)
+        return
+    }
+    let shadowWarnings = BsdScoreConversion.getShadowWarnings(validation.config)
+    $('#rules-warning').text(shadowWarnings.join(' '))
+
+    let fallback = currentFallbackValues()
+    let snapshotResult = BsdScoreConversion.createSettingsSnapshot({
+        roundUpFrom: fallback.roundUpFrom,
+        missingPref: fallback.missingPref,
+        scoreConversionConfig: validation.config
+    })
+    if (!snapshotResult.ok) {
+        $('#preview-result').text(`Cannot preview: ${snapshotResult.error}`)
+        return
+    }
+    let result = BsdScoreConversion.formatScoreRecord({
+        score: $('#preview-score').val(),
+        missing: false,
+        late: false,
+        excused: false
+    }, $('#preview-outcome').val(), snapshotResult.snapshot)
+
+    if (result.status === 'paste') {
+        let source = result.rule
+            ? `${result.rule.label} (${result.rule.conversionType})`
+            : result.source === 'legacy_rounding'
+                ? 'Fallback rounding (no rule matched)'
+                : result.source
+        $('#preview-result').text(`Would paste: ${result.value} — ${source}`)
+    } else if (result.status === 'skip') {
+        $('#preview-result').text(`Would skip: ${result.reason}`)
+    } else {
+        $('#preview-result').text(`Error: ${result.reason}`)
+    }
+}
+
+function changeConversionType(index, type) {
+    syncDraftFromDom()
+    draftConfig.rules[index].conversion = defaultConversion(type)
+    renderRules()
+}
+
+function moveRule(index, offset) {
+    syncDraftFromDom()
+    let destination = index + offset
+    if (destination < 0 || destination >= draftConfig.rules.length) {
+        return
+    }
+    let [rule] = draftConfig.rules.splice(index, 1)
+    draftConfig.rules.splice(destination, 0, rule)
+    renderRules()
+}
+
+function wireRuleEvents() {
+    $('#rules-list').on('input change', 'input, select', function (event) {
+        let card = $(this).closest('.rule-card')
+        let index = Number(card.attr('data-rule-index'))
+        if ($(this).hasClass('rule-conversion-type') && event.type === 'change') {
+            changeConversionType(index, String($(this).val() || ''))
+            return
+        }
+        syncDraftFromDom()
+        card.toggleClass('rule-disabled', !card.find('.rule-enabled').prop('checked'))
+        card.find('.rule-title').text(card.find('.rule-label').val() || `Rule ${index + 1}`)
+        updateBandDescriptions()
+        updateValidationAndPreview()
+    })
+
+    $('#rules-list').on('click', '.move-rule-up', function () {
+        moveRule(Number($(this).closest('.rule-card').attr('data-rule-index')), -1)
+    })
+    $('#rules-list').on('click', '.move-rule-down', function () {
+        moveRule(Number($(this).closest('.rule-card').attr('data-rule-index')), 1)
+    })
+    $('#rules-list').on('click', '.delete-rule', function () {
+        syncDraftFromDom()
+        draftConfig.rules.splice(Number($(this).closest('.rule-card').attr('data-rule-index')), 1)
+        renderRules()
+    })
+    $('#rules-list').on('click', '.add-band', function () {
+        syncDraftFromDom()
+        let index = Number($(this).closest('.rule-card').attr('data-rule-index'))
+        let conversion = draftConfig.rules[index].conversion
+        if (conversion.bands.length >= BsdScoreConversion.MAX_BANDS) {
+            setStatus(`A rule can have at most ${BsdScoreConversion.MAX_BANDS} thresholds.`, 'error')
+            return
+        }
+        let previous = conversion.bands[conversion.bands.length - 1]
+        let parsed = previous ? Number(previous.upperExclusive) : 0
+        conversion.bands.push({
+            upperExclusive: Number.isFinite(parsed) ? parsed + 1 : 1,
+            output: conversion.type === 'continuous_to_discrete_text' ? 'VALUE' : 1
+        })
+        renderRules()
+    })
+    $('#rules-list').on('click', '.remove-band', function () {
+        syncDraftFromDom()
+        let card = $(this).closest('.rule-card')
+        let ruleIndex = Number(card.attr('data-rule-index'))
+        let bandIndex = Number($(this).closest('.band-row').attr('data-band-index'))
+        draftConfig.rules[ruleIndex].conversion.bands.splice(bandIndex, 1)
+        renderRules()
+    })
+}
+
+async function saveOptions() {
+    if (loadedConfigError) {
+        setStatus('Options were not saved. Use “Reset to BSD defaults” or add a new rule before replacing the invalid stored configuration.', 'error')
+        return
+    }
+    let validation = validateDraft()
+    if (!validation.ok) {
+        setStatus(`Options were not saved: ${validation.error}`, 'error')
+        updateValidationAndPreview()
+        return
+    }
+    let shadowWarnings = BsdScoreConversion.getShadowWarnings(validation.config)
+    if (shadowWarnings.length > 0 && !window.confirm(`${shadowWarnings.join('\n')}\n\nSave this rule order anyway?`)) {
+        setStatus('Save cancelled so you can reorder the rules.', 'error')
+        return
+    }
+    let fallback = currentFallbackValues()
+    try {
+        await chrome.storage.sync.set({
+            roundUpFrom: fallback.roundUpFrom,
+            missingPref: fallback.missingPref,
+            [BsdScoreConversion.STORAGE_KEY]: validation.config
+        })
+        draftConfig = cloneValue(validation.config)
+        setStatus('Options saved.', 'success')
+        renderRules()
+    } catch (error) {
+        setStatus(`Options were not saved: ${error && error.message ? error.message : String(error)}`, 'error')
+    }
+}
+
+async function restoreOptions() {
+    let items = await chrome.storage.sync.get([
+        'roundUpFrom',
+        'missingPref',
+        BsdScoreConversion.STORAGE_KEY
+    ])
+    let rounding = BsdScoreConversion.normalizeRoundUpFrom(items.roundUpFrom, 0.5)
+    $('#rounding').slider('value', rounding)
+    $('#amount').val(rounding)
+    updateExplanation(rounding)
+    let missing = BsdScoreConversion.normalizeMissingPref(items.missingPref, 'skip')
+    $(`#missing input[name="missing"][value="${missing}"]`).prop('checked', true)
+
+    let result = BsdScoreConversion.createSettingsSnapshot(items, {
+        configPresent: Object.prototype.hasOwnProperty.call(items, BsdScoreConversion.STORAGE_KEY)
+    })
+    if (result.ok) {
+        draftConfig = cloneValue(result.snapshot.config)
+        loadedConfigError = ''
+    } else {
+        draftConfig = { schemaVersion: BsdScoreConversion.CONFIG_SCHEMA_VERSION, rules: [] }
+        loadedConfigError = result.error
+        setStatus(`Stored conversion rules are invalid and have not been overwritten: ${result.error}. Reset or create valid rules, then save.`, 'error')
+    }
+    renderRules()
+}
+
+function wirePageEvents() {
+    $('#rounding').slider({
+        value: 0.5,
         min: 0.01,
         max: 0.99,
         step: 0.01,
-        slide: function(event, ui) {
-            $("#amount").val(ui.value )
+        slide: (_, ui) => {
+            $('#amount').val(ui.value)
             updateExplanation(ui.value)
+            updateValidationAndPreview()
         }
     })
-    .css("width","50%")
 
-    $("#amount").val($("#rounding").slider("value"))
-})
+    $('#amount').on('input change', () => {
+        let value = BsdScoreConversion.normalizeRoundUpFrom($('#amount').val(), 0.5)
+        $('#rounding').slider('value', value)
+        updateExplanation(value)
+        updateValidationAndPreview()
+    })
+    $('#missing').on('change', 'input[name="missing"]', updateValidationAndPreview)
+    $('#preview-outcome, #preview-score').on('input', updateValidationAndPreview)
 
-$('#amount').on('input',() => {
-    try {
-        let val = parseFloat($('#amount').val())
-        if (Number.isFinite(val)) {
-            console.log(`Received input, rounding set to ${val}`)
-            $('#rounding').slider('value',val)
-            updateExplanation(val)
+    $('#add-rule').on('click', () => {
+        syncDraftFromDom()
+        if (draftConfig.rules.length >= BsdScoreConversion.MAX_RULES) {
+            setStatus(`You can save at most ${BsdScoreConversion.MAX_RULES} rules.`, 'error')
+            return
         }
-    } catch(e) {
-        console.log('must be a number')
+        draftConfig.rules.push(defaultRule())
+        loadedConfigError = ''
+        renderRules()
+    })
+    $('#reset-rules').on('click', () => {
+        if (!window.confirm('Replace the current draft with the BSD default rule? This is not permanent until you save.')) {
+            return
+        }
+        draftConfig = BsdScoreConversion.getDefaultConfig()
+        loadedConfigError = ''
+        setStatus('BSD defaults loaded. Review them, then save.', '')
+        renderRules()
+    })
+    $('#save').on('click', saveOptions)
+
+    if (window.history.length > 1) {
+        $('#back').text('Back').on('click', () => window.history.go(-1))
+    } else {
+        $('#back').text('Close tab').on('click', () => window.close())
     }
-    
+
+    wireRuleEvents()
+}
+
+$(async () => {
+    wirePageEvents()
+    await restoreOptions()
 })
-
-
-
-
-if (window.history.length > 1) {
-  $('#back').text('Back')
-  $('#back').on('click',() => {
-    window.history.go(-1)
-  })
-} else {
-  $('#back').text('Close tab')
-  $('#back').on('click',() => {
-    window.close()
-  })
-}
-
-
-
-const saveOptions = () => {
-  var rounding = $('#rounding').slider('value');
-  var missing = $('#missing input[type="radio"][name="missing"]:checked').val();
-    console.log(`Save options w/ rounding = ${rounding}\n missing = ${missing}`)
-  chrome.storage.sync.set(
-    { 
-        roundUpFrom: rounding,
-        missingPref: missing
-    },
-    () => {
-      // Update status to let user know options were saved.
-      const status = document.getElementById('status')
-      status.textContent = 'Options saved.'
-      setTimeout(() => {
-        status.textContent = ''
-      }, 750)
-    }
-  )
-}
-
-// Restores select box and checkbox state using the preferences
-// stored in chrome.storage.
-const restoreOptions = () => {
-  chrome.storage.sync.get(
-    {
-        roundUpFrom: 0.5,
-        missingPref: "skip"
-    },
-    (items) => {
-        let rounding = items.roundUpFrom
-        console.log(`Setting rounding to ${rounding}...`)
-        $('#rounding').slider('value', rounding)
-        $("#amount").val($("#rounding").slider("value"))
-        updateExplanation(rounding)
-
-        let missing = items.missingPref
-        console.log(`Setting missing pref to ${missing}...`)
-        console.log($(`#missing input:radio[value="${missing}"]`))
-        $(`#missing input:radio[value="${missing}"]`).trigger('click')
-    }
-  )
-}
-
-document.addEventListener('DOMContentLoaded', restoreOptions)
-document.getElementById('save').addEventListener('click', saveOptions)

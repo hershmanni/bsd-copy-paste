@@ -74,7 +74,7 @@ async function send_message_to_synergy_tab_with_inject(tab_id, message) {
 
         await chrome.scripting.executeScript({
             target: { tabId: tab_id },
-            files: ['scripts/jquery-3.6.3.min.js', 'scripts/synergy.js']
+            files: ['scripts/jquery-3.6.3.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js']
         })
 
         return await send_message_to_synergy_tab(tab_id, message)
@@ -160,7 +160,7 @@ async function send_mapper_panel_command() {
 
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
-                files: ['scripts/jquery-3.6.3.min.js', 'scripts/synergy.js']
+                files: ['scripts/jquery-3.6.3.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js']
             })
 
             let response = await send_message_to_synergy_tab(tab.id, message)
@@ -1329,7 +1329,7 @@ $('#clear_btn button').click(() => {
 
 function updateRounding(rounded = 0.5) {
     let rounded_txt = String(rounded).slice(1)
-    $('#overall_rounding').html(`<p>Rounding <em>up</em> decimals at and above <a href="options.html">${rounded_txt}</a></p>`)
+    $('#overall_rounding').html(`<p>Fallback rounding for unmatched outcomes: round <em>up</em> decimals at and above <a href="options.html">${rounded_txt}</a></p>`)
 }
 
 async function getMissingPref() {
@@ -1353,7 +1353,7 @@ async function updateMissing() {
         let description = ''
         switch(missingPref) {
             case 'score':
-                description = 'Enter a "N !ex" or "R !ex"'
+                description = 'Enter "N !ex"'
                 break
             case 'comment':
                 description = 'Enter "Mi !ex"'
@@ -1361,7 +1361,7 @@ async function updateMissing() {
             case 'skip':
                 description = "Skip the student"
         }
-        $('#missing').html(`<p><b>Missing/Zero Marks in Canvas</b>. When assignment is marked <b>missing</b> or score is <b>0</b>: <a href="options.html">${description}</a></p>`)
+        $('#missing').html(`<p><b>Missing Canvas Marks / Unmatched Zero Scores</b>: <a href="options.html">${description}</a></p>`)
     })
 }
 

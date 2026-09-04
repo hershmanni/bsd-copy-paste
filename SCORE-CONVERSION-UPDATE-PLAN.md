@@ -1,6 +1,6 @@
 # BSD Grade Sync: Configurable Score Conversion Plan
 
-Status: revised implementation plan only; no extension code has been changed.  
+Status: implemented on `migration`; automated verification complete, manual Canvas/Synergy verification still required.
 Planning branch: `migration`, created from `dev` at `e482b57` (`origin/dev`).  
 Date: 2026-09-04.
 
@@ -237,7 +237,7 @@ Use Node’s built-in test runner against the pure shared module, avoiding a new
 - Preview and actual paste consume the same outcome name, settings snapshot, row preparation, and conversion formatter.
 - Invalid configuration blocks the operation; invalid individual records are skipped and reported; neither path can paste `NaN`.
 - All active paste paths—sidepanel, context menu, and embedded mapper—use the same engine and pass manual verification.
-- Only documentation/planning changes occur until this plan is explicitly approved for implementation.
+- Implementation remains isolated on the `migration` branch until manual Canvas/Synergy verification and merge approval.
 
 ## Skeptic review changes incorporated
 
