@@ -75,6 +75,7 @@ test('mapper surfaces use one compact Settings entry point', () => {
     ;[sidepanelHtml, synergy].forEach((surface) => {
         assert.ok(surface.includes('aria-label="Settings"'))
         assert.ok(surface.includes('>⚙</span>'))
+        assertOrder(surface, 'id="bsd-paste-all"', 'id="bsd-open-options"', 'mapper actions')
         assert.equal(surface.includes('bsd-round-up-from'), false)
         assert.equal(surface.includes('bsd-missing-pref'), false)
     })

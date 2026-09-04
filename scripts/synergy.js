@@ -1450,7 +1450,6 @@ function ensureMapperPanel() {
             <div class="bsd-panel-head">
                 <h3 id="bsd-panel-drag-handle" title="Drag to move panel">Canvas to Synergy Mapper</h3>
                 <div class="bsd-panel-head-actions">
-                    <button id="bsd-open-options" class="bsd-settings-icon-button" type="button" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span></button>
                     <button id="bsd-close-panel" class="bsd-close" type="button">Close</button>
                 </div>
             </div>
@@ -1461,6 +1460,7 @@ function ensureMapperPanel() {
                 <button id="bsd-auto-match" type="button">Auto-Match</button>
                 <button id="bsd-clear-mappings" type="button">Clear</button>
                 <button id="bsd-paste-all" type="button">Paste All Mapped</button>
+                <button id="bsd-open-options" class="bsd-settings-icon-button" type="button" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span></button>
             </div>
             <div id="bsd-map-cards"></div>
         </div>
