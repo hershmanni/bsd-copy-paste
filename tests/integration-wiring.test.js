@@ -70,6 +70,19 @@ test('mapper surfaces use one compact Settings entry point', () => {
     assert.ok(settingsHtml.includes('Score conversion rules'))
 })
 
+test('Settings supports drag-and-drop rule ordering with button fallbacks', () => {
+    let settingsScript = read('scripts/options.js')
+    let settingsStyles = read('styles/options.css')
+    assert.ok(settingsScript.includes("handle: '.rule-drag-handle'"))
+    assert.ok(settingsScript.includes("button:not(.rule-drag-handle)"))
+    assert.ok(settingsScript.includes("placeholder: 'rule-sort-placeholder'"))
+    assert.ok(settingsScript.includes('refreshRuleOrderMetadata()'))
+    assert.ok(settingsScript.includes('move-rule-up'))
+    assert.ok(settingsScript.includes('move-rule-down'))
+    assert.ok(settingsStyles.includes('.rule-drag-handle'))
+    assert.ok(settingsStyles.includes('.rule-sort-placeholder'))
+})
+
 test('legacy behavior-target conversion identifiers are absent from executable sources', () => {
     let obsoleteTargetMarker = ['B', 'L', 'T'].join('')
     let obsoleteConverterName = ['use', 'cgr'].join('_')

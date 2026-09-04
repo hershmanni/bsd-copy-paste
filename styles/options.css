@@ -176,6 +176,54 @@ button.danger {
     opacity: 0.78;
 }
 
+.rule-title-group {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 9px;
+}
+
+.rule-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.rule-drag-handle {
+    width: 34px;
+    min-width: 34px;
+    min-height: 32px;
+    padding: 0;
+    border-color: #8da0b1;
+    background: #f7f9fb;
+    color: #52606d;
+    cursor: grab;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1;
+    touch-action: none;
+    user-select: none;
+}
+
+.rule-drag-handle:active,
+.ui-sortable-helper .rule-drag-handle {
+    cursor: grabbing;
+}
+
+.rule-card.rule-dragging {
+    opacity: 0.82;
+    box-shadow: 0 10px 24px rgba(23, 32, 42, 0.2);
+}
+
+.rule-sort-placeholder {
+    box-sizing: border-box;
+    visibility: visible !important;
+    min-height: 72px;
+    margin-top: 16px;
+    border: 2px dashed #007ac3;
+    border-radius: 8px;
+    background: #edf6fc;
+}
+
 .rule-title {
     margin: 0;
     font-size: 1.08rem;

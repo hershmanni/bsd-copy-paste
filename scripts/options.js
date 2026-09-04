@@ -134,7 +134,10 @@ function renderRule(rule, index) {
     return `
         <article class="rule-card${rule.enabled === false ? ' rule-disabled' : ''}" data-rule-index="${index}">
             <div class="rule-heading">
-                <h3 class="rule-title">${escapeHtml(rule.label || `Rule ${index + 1}`)}</h3>
+                <div class="rule-title-group">
+                    <button type="button" class="rule-drag-handle" aria-label="Drag to reorder rule" title="Drag to reorder"><span aria-hidden="true">⋮⋮</span></button>
+                    <h3 class="rule-title">${escapeHtml(rule.label || `Rule ${index + 1}`)}</h3>
+                </div>
                 <div class="rule-actions">
                     <label><input class="rule-enabled" type="checkbox"${rule.enabled !== false ? ' checked' : ''}> Enabled</label>
                     <button type="button" class="move-rule-up"${index === 0 ? ' disabled' : ''} aria-label="Move rule up">Up</button>
@@ -308,6 +311,47 @@ function moveRule(index, offset) {
     renderRules()
 }
 
+function refreshRuleOrderMetadata() {
+    let cards = $('#rules-list .rule-card')
+    cards.each((index, cardElement) => {
+        let card = $(cardElement)
+        card.attr('data-rule-index', String(index))
+        card.find('.move-rule-up').prop('disabled', index === 0)
+        card.find('.move-rule-down').prop('disabled', index === cards.length - 1)
+        card.find('.rule-title').text(card.find('.rule-label').val() || `Rule ${index + 1}`)
+    })
+}
+
+function wireRuleSorting() {
+    let startingOrder = []
+    $('#rules-list').sortable({
+        axis: 'y',
+        items: '> .rule-card',
+        handle: '.rule-drag-handle',
+        cancel: 'input, textarea, select, option, button:not(.rule-drag-handle)',
+        distance: 4,
+        tolerance: 'pointer',
+        forcePlaceholderSize: true,
+        placeholder: 'rule-sort-placeholder',
+        start: (_, ui) => {
+            syncDraftFromDom()
+            startingOrder = draftConfig.rules.map((rule) => rule.id)
+            ui.item.addClass('rule-dragging')
+            ui.placeholder.height(ui.item.outerHeight())
+        },
+        stop: (_, ui) => {
+            ui.item.removeClass('rule-dragging')
+            syncDraftFromDom()
+            refreshRuleOrderMetadata()
+            updateValidationAndPreview()
+            let nextOrder = draftConfig.rules.map((rule) => rule.id)
+            if (startingOrder.join('\n') !== nextOrder.join('\n')) {
+                setStatus('Rule order changed. Save settings to keep this order.')
+            }
+        }
+    })
+}
+
 function wireRuleEvents() {
     $('#rules-list').on('input change', 'input, select', function (event) {
         let card = $(this).closest('.rule-card')
@@ -468,6 +512,7 @@ function wirePageEvents() {
     }
 
     wireRuleEvents()
+    wireRuleSorting()
 }
 
 $(async () => {
