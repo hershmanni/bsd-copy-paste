@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>BSD Grade Sync: Options</title>
+    <title>BSD Grade Sync: Settings</title>
     <script src="scripts/jquery-3.6.3.min.js"></script>
     <script src="scripts/jquery-ui.js"></script>
     <script src="scripts/score-conversion.js"></script>
@@ -13,12 +13,12 @@
 <body>
     <main class="options-shell">
         <header>
-            <h1>BSD Grade Sync Options</h1>
+            <h1>BSD Grade Sync Settings</h1>
             <p>Configure how Canvas rubric scores become Synergy grade values.</p>
         </header>
 
         <section class="options-section" aria-labelledby="fallback-title">
-            <h2 id="fallback-title">Fallback and missing scores</h2>
+            <h2 id="fallback-title">Unmatched and missing scores</h2>
             <p>These settings apply when no score-conversion rule matches, or when Canvas has no usable rubric score.</p>
 
             <div class="options-field options-rounding-field">
@@ -65,7 +65,7 @@
 
         <div id="status" class="options-status" aria-live="polite"></div>
         <div class="options-actions">
-            <button id="save" type="button" class="primary">Save options</button>
+            <button id="save" type="button" class="primary">Save settings</button>
             <button id="back" type="button" class="secondary"></button>
         </div>
     </main>

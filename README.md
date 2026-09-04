@@ -7,7 +7,7 @@ Once Canvas data is fetched it is updated and sent to service_worker (background
 
 ## Score conversion rules
 
-The Options page provides ordered rules for converting Canvas rubric scores before they are pasted. Rules can match a Canvas outcome name by starts-with, contains, ends-with, or exact match. Supported conversions are continuous rescaling, continuous-to-discrete numeric, and continuous-to-discrete text.
+The Settings page provides fallback rounding, missing-score behavior, and ordered rules for converting Canvas rubric scores before they are pasted. Rules can match a Canvas outcome name by starts-with, contains, ends-with, or exact match. Supported conversions are continuous rescaling, continuous-to-discrete numeric, and continuous-to-discrete text.
 
 The default BSD rule matches outcome names that start with `SEC.SFS` and converts scores as follows: below 2 is `E`, below 3 is `G`, below 4 is `P`, and 4 or above is `I`. A numeric zero covered by this rule becomes `E` unless Canvas explicitly marks the record missing.
 

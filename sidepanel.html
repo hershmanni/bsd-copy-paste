@@ -9,6 +9,7 @@
     <div id="bsd-sidepanel">
         <div class="bsd-panel-head">
             <h1>To use: <a class="bsd-panel-head-link" href="https://docs.google.com/presentation/d/e/2PACX-1vQ-SGnVGLFZCwK9te97Iv1Z9TCGxFrKBn0afpTUKOxmEpBDSN9JYGpOBL0QKiZcUO5QIBe264_jwwIY/pub?start=false&amp;loop=false" target="_blank" rel="noopener noreferrer">(see tutorial)</a></h1>
+            <button id="bsd-open-options" class="bsd-settings-icon-button" type="button" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span></button>
             <p class="bsd-panel-head-note">Start on the target Synergy gradebook section (View by Assignment or View by Standard).</p>
             <h2 id="bsd-step-title-1">1. Select a course</h2>
             <h2 id="bsd-step-title-2">2. Click Refresh</h2>
@@ -92,23 +93,6 @@
             <div id="bsd-no-submissions-callout" class="bsd-no-submissions-callout bsd-hidden">
                 Fetch Canvas Scores to continue.
             </div>
-        </div>
-
-        <div class="bsd-panel-settings">
-            <span class="bsd-paste-settings-prefix">Settings:</span>
-            <div class="bsd-field">
-                <label for="bsd-round-up-from">Unmatched round up at:</label>
-                <input id="bsd-round-up-from" type="number" min="0.01" max="0.99" step="0.01">
-            </div>
-            <div class="bsd-field">
-                <label for="bsd-missing-pref">Missing/unmatched zero:</label>
-                <select id="bsd-missing-pref">
-                    <option value="skip">Skip</option>
-                    <option value="comment">Comment (Mi)</option>
-                    <option value="score">Score (N)</option>
-                </select>
-            </div>
-            <button id="bsd-open-options" type="button">Score Conversion Rules</button>
         </div>
 
         <div class="bsd-controls">

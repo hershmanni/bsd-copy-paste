@@ -362,12 +362,12 @@ function wireRuleEvents() {
 
 async function saveOptions() {
     if (loadedConfigError) {
-        setStatus('Options were not saved. Use “Reset to BSD defaults” or add a new rule before replacing the invalid stored configuration.', 'error')
+        setStatus('Settings were not saved. Use “Reset to BSD defaults” or add a new rule before replacing the invalid stored configuration.', 'error')
         return
     }
     let validation = validateDraft()
     if (!validation.ok) {
-        setStatus(`Options were not saved: ${validation.error}`, 'error')
+        setStatus(`Settings were not saved: ${validation.error}`, 'error')
         updateValidationAndPreview()
         return
     }
@@ -384,10 +384,10 @@ async function saveOptions() {
             [BsdScoreConversion.STORAGE_KEY]: validation.config
         })
         draftConfig = cloneValue(validation.config)
-        setStatus('Options saved.', 'success')
+        setStatus('Settings saved.', 'success')
         renderRules()
     } catch (error) {
-        setStatus(`Options were not saved: ${error && error.message ? error.message : String(error)}`, 'error')
+        setStatus(`Settings were not saved: ${error && error.message ? error.message : String(error)}`, 'error')
     }
 }
 

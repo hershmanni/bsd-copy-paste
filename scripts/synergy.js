@@ -10,8 +10,6 @@ const mapperStorageKey = 'synergyColumnMappings'
 let mapperState = {
     assignments: [],
     submissionsByAssignment: {},
-    roundUpFrom: 0.5,
-    missingPref: 'skip',
     scoreConversionConfig: BsdScoreConversion.getDefaultConfig(),
     settingsSnapshot: BsdScoreConversion.createSettingsSnapshot({}, { configPresent: false }).snapshot,
     settingsError: '',
@@ -1257,6 +1255,12 @@ function ensureMapperStyles() {
             margin-bottom: 8px;
         }
 
+        #bsd-mapper-panel .bsd-panel-head-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
         #bsd-mapper-panel .bsd-controls {
             display: flex;
             gap: 6px;
@@ -1278,6 +1282,16 @@ function ensureMapperStyles() {
             background: #2d9fff;
         }
 
+        #bsd-mapper-panel .bsd-settings-icon-button {
+            width: 30px;
+            min-width: 30px;
+            height: 30px;
+            padding: 0;
+            border-radius: 50%;
+            font-size: 18px;
+            line-height: 1;
+        }
+
         #bsd-mapper-panel .bsd-close {
             background: #6b2530;
         }
@@ -1289,18 +1303,6 @@ function ensureMapperStyles() {
         #bsd-mapper-status {
             margin-bottom: 8px;
             color: #b4f7fe;
-        }
-
-        #bsd-mapper-panel .bsd-panel-settings {
-            display: grid;
-            grid-template-columns: 1fr 1fr auto;
-            gap: 8px;
-            align-items: end;
-            margin-bottom: 10px;
-        }
-
-        #bsd-mapper-panel .bsd-panel-settings .bsd-save-settings {
-            min-height: 28px;
         }
 
         #bsd-map-cards {
@@ -1407,10 +1409,6 @@ function ensureMapperStyles() {
         }
 
         @media (max-width: 980px) {
-            #bsd-mapper-panel .bsd-panel-settings {
-                grid-template-columns: 1fr;
-            }
-
             .bsd-card-grid {
                 grid-template-columns: 1fr;
             }
@@ -1451,25 +1449,12 @@ function ensureMapperPanel() {
         <div id="bsd-mapper-panel">
             <div class="bsd-panel-head">
                 <h3 id="bsd-panel-drag-handle" title="Drag to move panel">Canvas to Synergy Mapper</h3>
-                <button id="bsd-close-panel" class="bsd-close" type="button">Close</button>
+                <div class="bsd-panel-head-actions">
+                    <button id="bsd-open-options" class="bsd-settings-icon-button" type="button" aria-label="Settings" title="Settings"><span aria-hidden="true">⚙</span></button>
+                    <button id="bsd-close-panel" class="bsd-close" type="button">Close</button>
+                </div>
             </div>
             <div id="bsd-mapper-status"></div>
-            <div class="bsd-panel-settings">
-                <div class="bsd-field">
-                    <label for="bsd-round-up-from">Unmatched score: round up when decimal is at least</label>
-                    <input id="bsd-round-up-from" type="number" min="0.01" max="0.99" step="0.01">
-                </div>
-                <div class="bsd-field">
-                    <label for="bsd-missing-pref">Canvas missing or unmatched zero score</label>
-                    <select id="bsd-missing-pref">
-                        <option value="skip">Skip</option>
-                        <option value="comment">Comment (Mi)</option>
-                        <option value="score">Score (N)</option>
-                    </select>
-                </div>
-                <button id="bsd-save-settings" class="bsd-save-settings" type="button">Save Settings</button>
-                <button id="bsd-open-options" class="bsd-save-settings" type="button">Conversion Rules</button>
-            </div>
             <div class="bsd-controls">
                 <button id="bsd-refresh-data" type="button">Refresh Data</button>
                 <button id="bsd-add-mapping" type="button">Add Assignment</button>
@@ -1509,90 +1494,8 @@ function ensureMapperPanel() {
         await pasteAllMappings()
     })
 
-    mapperQuery('#bsd-save-settings').on('click', () => {
-        saveMapperSettingsFromUi(true)
-    })
-
     mapperQuery('#bsd-open-options').on('click', () => {
         chrome.runtime.openOptionsPage()
-    })
-
-    mapperQuery('#bsd-round-up-from').on('change', () => {
-        saveMapperSettingsFromUi(false)
-    })
-
-    mapperQuery('#bsd-missing-pref').on('change', () => {
-        saveMapperSettingsFromUi(false)
-    })
-}
-
-function normalizeRoundUpFromValue(rawValue, fallback = 0.5) {
-    return BsdScoreConversion.normalizeRoundUpFrom(rawValue, fallback)
-}
-
-function normalizeMissingPrefValue(rawValue, fallback = 'skip') {
-    return BsdScoreConversion.normalizeMissingPref(rawValue, fallback)
-}
-
-function getMissingPrefLabel(missingPref) {
-    switch (missingPref) {
-        case 'comment':
-            return 'Comment (Mi)'
-        case 'score':
-            return 'Score (N)'
-        case 'skip':
-        default:
-            return 'Skip'
-    }
-}
-
-function updateMapperSettingsUiFromState() {
-    let roundUpFrom = normalizeRoundUpFromValue(mapperState.roundUpFrom, 0.5)
-    let missingPref = normalizeMissingPrefValue(mapperState.missingPref, 'skip')
-
-    mapperState.roundUpFrom = roundUpFrom
-    mapperState.missingPref = missingPref
-
-    mapperQuery('#bsd-round-up-from').val(roundUpFrom.toFixed(2))
-    mapperQuery('#bsd-missing-pref').val(missingPref)
-}
-
-function saveMapperSettingsFromUi(showStatus = false) {
-    if (mapperState.settingsError && !mapperState.settingsSnapshot) {
-        setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Conversion Rules to repair them.`, true)
-        return
-    }
-    let roundUpFrom = normalizeRoundUpFromValue(mapperQuery('#bsd-round-up-from').val(), mapperState.roundUpFrom)
-    let missingPref = normalizeMissingPrefValue(mapperQuery('#bsd-missing-pref').val(), mapperState.missingPref)
-
-    mapperState.roundUpFrom = roundUpFrom
-    mapperState.missingPref = missingPref
-    let settingsResult = BsdScoreConversion.createSettingsSnapshot({
-        roundUpFrom: roundUpFrom,
-        missingPref: missingPref,
-        scoreConversionConfig: mapperState.scoreConversionConfig
-    })
-    if (!settingsResult.ok) {
-        mapperState.settingsSnapshot = null
-        mapperState.settingsError = settingsResult.error
-        setMapperStatus(`Could not save settings: ${settingsResult.error}`, true)
-        return
-    }
-    mapperState.settingsSnapshot = settingsResult.snapshot
-    mapperState.settingsError = ''
-    updateMapperSettingsUiFromState()
-
-    chrome.storage.sync.set({
-        roundUpFrom: roundUpFrom,
-        missingPref: missingPref
-    }, () => {
-        if (chrome.runtime.lastError) {
-            setMapperStatus(`Could not save settings: ${chrome.runtime.lastError.message}`, true)
-            return
-        }
-        if (showStatus) {
-            setMapperStatus(`Settings saved. Round-up: ${roundUpFrom.toFixed(2)}. Missing: ${getMissingPrefLabel(missingPref)}.`)
-        }
     })
 }
 
@@ -2398,21 +2301,16 @@ async function loadMapperStateFromStorage() {
     if (settingsResult.ok) {
         mapperState.settingsSnapshot = settingsResult.snapshot
         mapperState.settingsError = ''
-        mapperState.roundUpFrom = settingsResult.snapshot.roundUpFrom
-        mapperState.missingPref = settingsResult.snapshot.missingPref
         mapperState.scoreConversionConfig = settingsResult.snapshot.config
     } else {
         mapperState.settingsSnapshot = null
         mapperState.settingsError = settingsResult.error
-        mapperState.roundUpFrom = normalizeRoundUpFromValue(sync.roundUpFrom, 0.5)
-        mapperState.missingPref = normalizeMissingPrefValue(sync.missingPref, 'skip')
     }
     mapperState.mappings = Array.isArray(local[mapperStorageKey]) ? local[mapperStorageKey] : []
 }
 
 async function refreshMapperPanel() {
     await loadMapperStateFromStorage()
-    updateMapperSettingsUiFromState()
     mapperQuery('#bsd-map-cards').html('')
     mappingCardCounter = 0
     mappingRowCounter = 0
@@ -2428,7 +2326,7 @@ async function refreshMapperPanel() {
 
     let fetchedCount = getFetchedAssignmentsForMapper().length
     if (mapperState.settingsError) {
-        setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Conversion Rules to repair them.`, true)
+        setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Settings to repair them.`, true)
     } else if (fetchedCount === 0) {
         setMapperStatus('No fetched Canvas assignments found. Open the extension popup on Canvas and run bulk fetch.', true)
     } else {
@@ -2469,7 +2367,7 @@ async function runMappingPaste(mapping) {
     }
 
     if (!mapperState.settingsSnapshot) {
-        throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Options and review the rules.'}`)
+        throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`)
     }
 
     let actualOutcomeName = BsdScoreConversion.normalizeOutcomeName(rubric.alt_code)
@@ -2573,7 +2471,7 @@ function myListener(request, sender, sendResponse) {
     }
 
     if (request.from == 'background.js' && request.to == 'synergy.js' && request.title == 'score_settings_error') {
-        window.alert(`BSD Grade Sync could not paste. ${String(request.error || 'Review Score Conversion Rules in Options.')}`)
+        window.alert(`BSD Grade Sync could not paste. ${String(request.error || 'Review Settings.')}`)
         sendResponse('Score settings error displayed.')
         return false
     }
@@ -2725,8 +2623,6 @@ function myListener(request, sender, sendResponse) {
                 }
                 mapperState.settingsSnapshot = snapshotResult.snapshot
                 mapperState.settingsError = ''
-                mapperState.roundUpFrom = snapshotResult.snapshot.roundUpFrom
-                mapperState.missingPref = snapshotResult.snapshot.missingPref
                 mapperState.scoreConversionConfig = snapshotResult.snapshot.config
 
                 let result = await runMappingPaste(mapping)

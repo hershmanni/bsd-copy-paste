@@ -53,6 +53,23 @@ test('paste and preview consumers both use the shared prepared-row pipeline', ()
     assert.ok(sidepanel.includes('settingsSnapshot: mapperState.settingsSnapshot'))
 })
 
+test('mapper surfaces use one compact Settings entry point', () => {
+    let sidepanelHtml = read('sidepanel.html')
+    let synergy = read('scripts/synergy.js')
+    let settingsHtml = read('options.html')
+
+    ;[sidepanelHtml, synergy].forEach((surface) => {
+        assert.ok(surface.includes('aria-label="Settings"'))
+        assert.ok(surface.includes('>⚙</span>'))
+        assert.equal(surface.includes('bsd-round-up-from'), false)
+        assert.equal(surface.includes('bsd-missing-pref'), false)
+    })
+    assert.ok(settingsHtml.includes('BSD Grade Sync Settings'))
+    assert.ok(settingsHtml.includes('id="amount"'))
+    assert.ok(settingsHtml.includes('id="missing"'))
+    assert.ok(settingsHtml.includes('Score conversion rules'))
+})
+
 test('legacy behavior-target conversion identifiers are absent from executable sources', () => {
     let obsoleteTargetMarker = ['B', 'L', 'T'].join('')
     let obsoleteConverterName = ['use', 'cgr'].join('_')

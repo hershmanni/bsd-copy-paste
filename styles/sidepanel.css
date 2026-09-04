@@ -21,15 +21,39 @@
 }
 
 #bsd-sidepanel .bsd-panel-head {
+    position: relative;
     display: grid;
     grid-template-columns: 1fr;
     align-items: start;
     gap: 6px;
-    padding: 8px 10px;
+    padding: 8px 44px 8px 10px;
     border: 1px solid #354454;
     border-radius: 8px;
     background: linear-gradient(180deg, #243344 0%, #1d2935 100%);
     margin-bottom: 8px;
+}
+
+#bsd-sidepanel .bsd-settings-icon-button {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: inline-flex;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid rgba(180, 247, 254, 0.35);
+    border-radius: 50%;
+    background: rgba(0, 140, 255, 0.16);
+    color: #d9eeff;
+    font-size: 17px;
+    line-height: 1;
+}
+
+#bsd-sidepanel .bsd-settings-icon-button:hover {
+    background: rgba(45, 159, 255, 0.38);
 }
 
 #bsd-sidepanel .bsd-panel-head h1 {
@@ -379,61 +403,9 @@
     line-height: 1.2;
 }
 
-#bsd-sidepanel .bsd-panel-settings {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-    margin-bottom: 10px;
-}
-
-#bsd-sidepanel #bsd-open-options {
-    min-height: 28px;
-    padding: 4px 8px;
-    white-space: nowrap;
-}
-
 #bsd-sidepanel .bsd-score-table-preview-error {
     background: rgba(217, 83, 79, 0.18);
     color: #ffd1cf;
-}
-
-#bsd-sidepanel .bsd-paste-settings-prefix {
-    color: #b4f7fe;
-    font-size: 12px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-
-#bsd-sidepanel .bsd-field {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    min-width: 0;
-}
-
-#bsd-sidepanel .bsd-field label {
-    font-size: 12px;
-    color: #8fb2d1;
-    white-space: nowrap;
-}
-
-#bsd-sidepanel .bsd-field select,
-#bsd-sidepanel .bsd-field input {
-    background: #2b3138;
-    color: #ffffff;
-    border: 1px solid #586473;
-    border-radius: 4px;
-    min-height: 28px;
-    padding: 4px 6px;
-}
-
-#bsd-sidepanel #bsd-round-up-from {
-    width: 72px;
-}
-
-#bsd-sidepanel #bsd-missing-pref {
-    width: 150px;
 }
 
 #bsd-sidepanel .bsd-controls {
@@ -1646,29 +1618,6 @@
 
     #bsd-sidepanel #bsd-refresh-data.bsd-fetch-mode {
         width: 100%;
-    }
-
-    #bsd-sidepanel .bsd-panel-settings {
-        flex-wrap: nowrap;
-        align-items: center;
-        gap: 6px;
-    }
-
-    #bsd-sidepanel .bsd-field {
-        width: auto;
-        justify-content: flex-start;
-        gap: 4px;
-        flex: 1 1 auto;
-        min-width: 0;
-    }
-
-    #bsd-sidepanel #bsd-round-up-from {
-        width: 64px;
-    }
-
-    #bsd-sidepanel #bsd-missing-pref {
-        width: 136px;
-        max-width: 48vw;
     }
 
     #bsd-sidepanel .bsd-sort-controls {

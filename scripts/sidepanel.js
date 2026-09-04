@@ -38,8 +38,6 @@ let mapperState = {
     columns: [],
     assignments: [],
     submissionsByAssignment: {},
-    roundUpFrom: 0.5,
-    missingPref: 'skip',
     scoreConversionConfig: BsdScoreConversion.getDefaultConfig(),
     settingsSnapshot: BsdScoreConversion.createSettingsSnapshot({}, { configPresent: false }).snapshot,
     settingsFingerprint: '',
@@ -59,7 +57,6 @@ let refreshInFlight = false
 let canvasFetchInFlight = false
 let refreshActionInFlight = false
 let canvasFetchController = null
-let settingsPersistTimer = null
 let clipboardCopyWarningShown = false
 let clipboardCopyTooltipHideTimer = null
 let pasteAllToastHideTimer = null
@@ -781,13 +778,8 @@ async function getSynergyStudentIdsForCourseFilter() {
 }
 
 async function requestSynergyPaste(tabId, mapping) {
-    if (settingsPersistTimer) {
-        clearTimeout(settingsPersistTimer)
-        settingsPersistTimer = null
-        persistSettingsFromUi(false)
-    }
     if (!mapperState.settingsSnapshot) {
-        throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Options and review the rules.'}`)
+        throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`)
     }
     let assignment = getAssignmentById(mapperState.assignments, mapping.assignment_id)
     let rubric = assignment ? getRubrics(assignment).find((item) => String(item.id) === String(mapping.rubric_id)) : null
@@ -1957,7 +1949,7 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
 
             let previewCellsByStudentId = ensurePlainObject(preview && preview.cellsByStudentId)
             if (!mapperState.settingsSnapshot) {
-                throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Options and review the rules.'}`)
+                throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`)
             }
             let compareState = buildScoreTableCompareState(
                 submissions,
@@ -2077,14 +2069,6 @@ function showClipboardCopyTooltip(anchorEl, message = 'Copied to clipboard') {
     }, 950)
 }
 
-function normalizeRoundUpFromValue(rawValue, fallback = 0.5) {
-    return BsdScoreConversion.normalizeRoundUpFrom(rawValue, fallback)
-}
-
-function normalizeMissingPrefValue(rawValue, fallback = 'skip') {
-    return BsdScoreConversion.normalizeMissingPref(rawValue, fallback)
-}
-
 function normalizeMapperSortMethod(rawValue, fallback = defaultMapperSortMethod) {
     let value = String(rawValue || fallback || defaultMapperSortMethod)
     let allowed = ['canvas_recent_desc', 'canvas_name_asc', 'synergy_name_asc', 'synergy_order_ltr']
@@ -2108,29 +2092,6 @@ function getMapperSortMethodLabel(sortMethod) {
     }
 }
 
-function getMissingPrefLabel(missingPref) {
-    switch (missingPref) {
-        case 'comment':
-            return 'Comment (Mi)'
-        case 'score':
-            return 'Score (N)'
-        case 'skip':
-        default:
-            return 'Skip'
-    }
-}
-
-function updateMapperSettingsUiFromState() {
-    let roundUpFrom = normalizeRoundUpFromValue(mapperState.roundUpFrom, 0.5)
-    let missingPref = normalizeMissingPrefValue(mapperState.missingPref, 'skip')
-
-    mapperState.roundUpFrom = roundUpFrom
-    mapperState.missingPref = missingPref
-
-    $('#bsd-round-up-from').val(roundUpFrom.toFixed(2))
-    $('#bsd-missing-pref').val(missingPref)
-}
-
 function updateSortControlsFromState() {
     mapperState.sortMethod = normalizeMapperSortMethod(mapperState.sortMethod, defaultMapperSortMethod)
     $('#bsd-sort-method').val(mapperState.sortMethod)
@@ -2142,61 +2103,6 @@ function persistSortMethodFromUi() {
     chrome.storage.local.set({
         [mapperSortMethodStorageKey]: mapperState.sortMethod
     })
-}
-
-function persistSettingsFromUi(showStatus = false) {
-    if (mapperState.settingsError && !mapperState.settingsSnapshot) {
-        setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Score Conversion Rules to repair them.`, true)
-        return
-    }
-    mapperState.roundUpFrom = normalizeRoundUpFromValue($('#bsd-round-up-from').val(), mapperState.roundUpFrom)
-    mapperState.missingPref = normalizeMissingPrefValue($('#bsd-missing-pref').val(), mapperState.missingPref)
-    let settingsResult = BsdScoreConversion.createSettingsSnapshot({
-        roundUpFrom: mapperState.roundUpFrom,
-        missingPref: mapperState.missingPref,
-        scoreConversionConfig: mapperState.scoreConversionConfig
-    })
-    if (!settingsResult.ok) {
-        mapperState.settingsSnapshot = null
-        mapperState.settingsError = settingsResult.error
-        setMapperStatus(`Could not save settings: ${settingsResult.error}`, true)
-        return
-    }
-    let previousFingerprint = mapperState.settingsFingerprint
-    mapperState.settingsSnapshot = settingsResult.snapshot
-    mapperState.settingsFingerprint = settingsResult.fingerprint
-    mapperState.settingsError = ''
-    if (previousFingerprint && previousFingerprint !== settingsResult.fingerprint) {
-        invalidateOpenScoreTablePreview('Score settings changed. Close and reopen the score table to refresh the preview.')
-    }
-    updateMapperSettingsUiFromState()
-
-    chrome.storage.sync.set({
-        roundUpFrom: mapperState.roundUpFrom,
-        missingPref: mapperState.missingPref
-    }, () => {
-        if (chrome.runtime.lastError) {
-            setMapperStatus(`Could not save settings: ${chrome.runtime.lastError.message}`, true)
-            return
-        }
-        if (mapperState.settingsError) {
-            setMapperStatus(`Score conversion settings are invalid: ${mapperState.settingsError}. Open Score Conversion Rules to repair them.`, true)
-        } else if (showStatus) {
-            setMapperStatus(
-                `Settings updated. Round-up: ${mapperState.roundUpFrom.toFixed(2)}. Missing: ${getMissingPrefLabel(mapperState.missingPref)}.`
-            )
-        }
-    })
-}
-
-function queuePersistSettingsFromUi(showStatus = false) {
-    if (settingsPersistTimer) {
-        clearTimeout(settingsPersistTimer)
-    }
-    settingsPersistTimer = setTimeout(() => {
-        settingsPersistTimer = null
-        persistSettingsFromUi(showStatus)
-    }, 180)
 }
 
 function ensurePlainObject(value) {
@@ -2491,15 +2397,11 @@ async function loadMapperStateFromStorage() {
         mapperState.settingsSnapshot = settingsResult.snapshot
         mapperState.settingsFingerprint = settingsResult.fingerprint
         mapperState.settingsError = ''
-        mapperState.roundUpFrom = settingsResult.snapshot.roundUpFrom
-        mapperState.missingPref = settingsResult.snapshot.missingPref
         mapperState.scoreConversionConfig = settingsResult.snapshot.config
     } else {
         mapperState.settingsSnapshot = null
         mapperState.settingsFingerprint = ''
         mapperState.settingsError = settingsResult.error
-        mapperState.roundUpFrom = normalizeRoundUpFromValue(sync.roundUpFrom, 0.5)
-        mapperState.missingPref = normalizeMissingPrefValue(sync.missingPref, 'skip')
     }
     mapperState.sortMethod = normalizeMapperSortMethod(local[mapperSortMethodStorageKey], defaultMapperSortMethod)
     mapperState.mappings = normalizeMappingsArray(local[mapperStorageKey])
@@ -4921,7 +4823,6 @@ function updateMapperReadyUi() {
     let assignmentsLoaded = hasCourse && getCachedAssignmentsForSelectedCourse().length > 0
     let showFetchPrompt = assignmentsLoaded && !hasFetched && !canvasFetchInFlight && !mapperState.canvasAuthRequired
 
-    $('.bsd-panel-settings').toggleClass('bsd-no-submissions', !ready)
     $('.bsd-sort-controls').toggleClass('bsd-no-submissions', !ready)
     $('.bsd-step-4-controls').toggleClass('bsd-no-submissions', !ready)
     $('#bsd-map-cards').toggleClass('bsd-no-submissions', !ready)
@@ -6446,7 +6347,6 @@ async function refreshMapperPanel(showStatus = true) {
             setMapperStatus('Activate a Synergy gradebook tab to use the mapper.', true)
             $('#bsd-map-cards').html('')
             await loadMapperStateFromStorage()
-            updateMapperSettingsUiFromState()
             updateSortControlsFromState()
             return false
         }
@@ -6455,7 +6355,6 @@ async function refreshMapperPanel(showStatus = true) {
         mapperState.activeTabUrl = tab.url || ''
 
         await loadMapperStateFromStorage()
-        updateMapperSettingsUiFromState()
         updateSortControlsFromState()
 
         let context = await requestSynergyMapperContext(tab.id)
@@ -6782,14 +6681,6 @@ function wireUiEvents() {
 
     $('#bsd-paste-all').on('click', async () => {
         await pasteAllMappings()
-    })
-
-    $('#bsd-round-up-from').on('input change', () => {
-        queuePersistSettingsFromUi(false)
-    })
-
-    $('#bsd-missing-pref').on('change', () => {
-        queuePersistSettingsFromUi(true)
     })
 
     $('#bsd-open-options').on('click', () => {
