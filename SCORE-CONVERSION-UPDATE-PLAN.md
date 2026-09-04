@@ -205,7 +205,7 @@ Create and validate one immutable operation snapshot containing `schemaVersion`,
 Use Node’s built-in test runner against the pure shared module, avoiding a new framework unless later needed.
 
 1. Matcher tests: all four operators, case/trim behavior, disabled rules, ordered first-match precedence, overlapping/shadowed rules, empty rules, and no match.
-2. BSD default boundaries: negative, `0`, `1.99`, `2`, `2.99`, `3`, `3.99`, `4`, and values above 4; expected results are respectively `E`, `E`, `E`, `G`, `G`, `P`, `P`, `I`, and `I` when the record is not Canvas-missing.
+2. BSD default boundaries: negative, `0`, `1.89`, `1.9`, `2.89`, `2.9`, `3.89`, `3.9`, `3.99`, `4`, and values above 4; expected results are respectively `E`, `E`, `E`, `G`, `G`, `P`, `P`, `I`, `I`, `I`, and `I` when the record is not Canvas-missing. The stored default retains the user-authored `<4 → I` band even though its output matches the final otherwise value.
 3. Missing/status tests: blank, absent submission, absent selected criterion within a nonempty assessment, Canvas-missing with a numeric value, exact zero under a configured rule, `0.4` through unmatched fallback, excused precedence, and late suffixes for E/G/P/I.
 4. Parsing tests: numeric values/strings, whitespace, signs, `.75`, and rejection of null, booleans, objects, arrays, exponents, `NaN`, and infinities.
 5. Rescale tests: endpoints, midpoint, inverted destination range, clamped low/high values, unclamped extrapolation, precision, trailing zeroes, negative zero, and invalid/equal ranges.

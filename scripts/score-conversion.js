@@ -33,9 +33,10 @@
                 conversion: {
                     type: 'continuous_to_discrete_text',
                     bands: [
-                        { upperExclusive: 2, output: 'E' },
-                        { upperExclusive: 3, output: 'G' },
-                        { upperExclusive: 4, output: 'P' }
+                        { upperExclusive: 1.9, output: 'E' },
+                        { upperExclusive: 2.9, output: 'G' },
+                        { upperExclusive: 3.9, output: 'P' },
+                        { upperExclusive: 4, output: 'I' }
                     ],
                     otherwise: 'I'
                 }

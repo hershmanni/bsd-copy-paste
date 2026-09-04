@@ -17,9 +17,18 @@ function score(value, outcomeName = 'SEC.SFS.COLLABORATION', settings = snapshot
 }
 
 test('default BSD rule has exact E/G/P/I boundaries including numeric zero', () => {
+    let defaultRule = scoreConversion.getDefaultConfig().rules[0]
+    assert.deepEqual(defaultRule.conversion.bands, [
+        { upperExclusive: 1.9, output: 'E' },
+        { upperExclusive: 2.9, output: 'G' },
+        { upperExclusive: 3.9, output: 'P' },
+        { upperExclusive: 4, output: 'I' }
+    ])
+    assert.equal(defaultRule.conversion.otherwise, 'I')
+
     const cases = [
-        [-10, 'E'], [0, 'E'], [1.99, 'E'], [2, 'G'], [2.99, 'G'],
-        [3, 'P'], [3.99, 'P'], [4, 'I'], [10, 'I']
+        [-10, 'E'], [0, 'E'], [1.89, 'E'], [1.9, 'G'], [2.89, 'G'],
+        [2.9, 'P'], [3.89, 'P'], [3.9, 'I'], [3.99, 'I'], [4, 'I'], [10, 'I']
     ]
     cases.forEach(([input, expected]) => {
         let result = score(input)

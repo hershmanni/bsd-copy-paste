@@ -9,7 +9,7 @@ Versions `1.206` and `1.207` do not appear in git history.
 - Removed the legacy BLT name detection and R/G/CI score conversion.
 - Added ordered, configurable Canvas outcome conversion rules with starts-with, contains, ends-with, and exact matching.
 - Added continuous rescaling, discrete numeric, and discrete text conversions.
-- Added the BSD default `SEC.SFS` scale: scores below 2 become E, below 3 become G, below 4 become P, and 4 or above becomes I.
+- Added the BSD default `SEC.SFS` scale, now matching the saved proficiency settings: scores below 1.9 become E, 1.9 to below 2.9 become G, 2.9 to below 3.9 become P, and 3.9 or above becomes I.
 - Unified score preview and paste preparation so missing students, missing rubric criteria, and conversion errors are handled consistently.
 - Expanded Settings with rule validation, ordering, live preview, and reset-to-default controls.
 - Consolidated rounding, missing-score, and conversion-rule controls on the Settings page behind a compact settings icon.
