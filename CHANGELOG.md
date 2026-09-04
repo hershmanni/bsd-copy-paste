@@ -13,7 +13,7 @@ Versions `1.206` and `1.207` do not appear in git history.
 - Unified score preview and paste preparation so missing students, missing rubric criteria, and conversion errors are handled consistently.
 - Expanded Settings with rule validation, ordering, live preview, and reset-to-default controls.
 - Consolidated rounding, missing-score, and conversion-rule controls on the Settings page behind a compact settings icon.
-- Added drag-and-drop rule ordering while retaining Up/Down controls for keyboard use.
+- Added drag-and-drop ordering for rules and their individual thresholds, with keyboard reordering controls retained.
 
 ## 1.209 - 2026-04-04
 

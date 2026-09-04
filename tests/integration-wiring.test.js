@@ -70,7 +70,7 @@ test('mapper surfaces use one compact Settings entry point', () => {
     assert.ok(settingsHtml.includes('Score conversion rules'))
 })
 
-test('Settings supports drag-and-drop rule ordering with button fallbacks', () => {
+test('Settings supports reordering rules and their individual thresholds', () => {
     let settingsScript = read('scripts/options.js')
     let settingsStyles = read('styles/options.css')
     assert.ok(settingsScript.includes("handle: '.rule-drag-handle'"))
@@ -81,6 +81,13 @@ test('Settings supports drag-and-drop rule ordering with button fallbacks', () =
     assert.ok(settingsScript.includes('move-rule-down'))
     assert.ok(settingsStyles.includes('.rule-drag-handle'))
     assert.ok(settingsStyles.includes('.rule-sort-placeholder'))
+    assert.ok(settingsScript.includes("handle: '.band-drag-handle'"))
+    assert.ok(settingsScript.includes("button:not(.band-drag-handle)"))
+    assert.ok(settingsScript.includes("placeholder: 'band-sort-placeholder'"))
+    assert.ok(settingsScript.includes('refreshBandOrderMetadata(list)'))
+    assert.ok(settingsScript.includes("event.key !== 'ArrowUp' && event.key !== 'ArrowDown'"))
+    assert.ok(settingsStyles.includes('.band-drag-handle'))
+    assert.ok(settingsStyles.includes('.band-sort-placeholder'))
 })
 
 test('legacy behavior-target conversion identifiers are absent from executable sources', () => {

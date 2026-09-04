@@ -107,6 +107,7 @@ function renderDiscreteEditor(conversion) {
     let bands = Array.isArray(conversion.bands) ? conversion.bands : []
     let bandHtml = bands.map((band, bandIndex) => `
         <div class="band-row" data-band-index="${bandIndex}">
+            <button type="button" class="band-drag-handle" aria-label="Reorder threshold; drag or use Up and Down arrow keys" title="Drag to reorder, or use the Up and Down arrow keys"><span aria-hidden="true">⋮⋮</span></button>
             <span class="band-description">Canvas score &lt;</span>
             <input class="band-upper" type="number" step="any" aria-label="Exclusive upper bound" value="${escapeHtml(band.upperExclusive)}">
             <span>paste</span>
@@ -122,7 +123,7 @@ function renderDiscreteEditor(conversion) {
             <span>paste</span>
             <input class="otherwise-output" type="${outputType}" step="any" aria-label="Otherwise output" value="${escapeHtml(conversion.otherwise)}">
         </div>
-        <p class="options-help">Thresholds must increase from top to bottom. A score equal to a threshold continues to the next row.</p>
+        <p class="options-help">Drag a threshold by its grip to reorder it, or focus the grip and use the Up and Down arrow keys. Thresholds must increase from top to bottom. A score equal to a threshold continues to the next row.</p>
     `
 }
 
@@ -162,6 +163,7 @@ function renderRules() {
     $('#rules-empty').toggle(rules.length === 0)
     $('#rules-list').html(rules.map(renderRule).join(''))
     updateBandDescriptions()
+    wireBandSorting()
     updateValidationAndPreview()
 }
 
@@ -322,6 +324,55 @@ function refreshRuleOrderMetadata() {
     })
 }
 
+function refreshBandOrderMetadata(list) {
+    list.children('.band-row[data-band-index]').each((index, bandElement) => {
+        $(bandElement).attr('data-band-index', String(index))
+    })
+    updateBandDescriptions()
+}
+
+function finishBandReorder(list, startingOrder) {
+    let endingOrder = list.children('.band-row[data-band-index]').map((_, bandElement) => (
+        String($(bandElement).attr('data-band-index'))
+    )).get()
+    syncDraftFromDom()
+    refreshBandOrderMetadata(list)
+    updateValidationAndPreview()
+    if (startingOrder.join('\n') !== endingOrder.join('\n')) {
+        setStatus('Threshold order changed. Save settings to keep this order.')
+    }
+}
+
+function wireBandSorting() {
+    $('.bands-list').each((_, listElement) => {
+        let list = $(listElement)
+        let startingOrder = []
+        list.sortable({
+            axis: 'y',
+            items: '> .band-row[data-band-index]',
+            handle: '.band-drag-handle',
+            cancel: 'input, textarea, select, option, button:not(.band-drag-handle)',
+            distance: 4,
+            tolerance: 'pointer',
+            forceHelperSize: true,
+            forcePlaceholderSize: true,
+            placeholder: 'band-sort-placeholder',
+            start: (_, ui) => {
+                syncDraftFromDom()
+                startingOrder = list.children('.band-row[data-band-index]').map((__, bandElement) => (
+                    String($(bandElement).attr('data-band-index'))
+                )).get()
+                ui.item.addClass('band-dragging')
+                ui.placeholder.height(ui.item.outerHeight())
+            },
+            stop: (_, ui) => {
+                ui.item.removeClass('band-dragging')
+                finishBandReorder(list, startingOrder)
+            }
+        })
+    })
+}
+
 function wireRuleSorting() {
     let startingOrder = []
     $('#rules-list').sortable({
@@ -401,6 +452,30 @@ function wireRuleEvents() {
         let bandIndex = Number($(this).closest('.band-row').attr('data-band-index'))
         draftConfig.rules[ruleIndex].conversion.bands.splice(bandIndex, 1)
         renderRules()
+    })
+    $('#rules-list').on('keydown', '.band-drag-handle', function (event) {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
+            return
+        }
+        let row = $(this).closest('.band-row[data-band-index]')
+        let list = row.closest('.bands-list')
+        let destination = event.key === 'ArrowUp'
+            ? row.prev('.band-row[data-band-index]')
+            : row.next('.band-row[data-band-index]')
+        if (destination.length === 0) {
+            return
+        }
+        let startingOrder = list.children('.band-row[data-band-index]').map((_, bandElement) => (
+            String($(bandElement).attr('data-band-index'))
+        )).get()
+        event.preventDefault()
+        if (event.key === 'ArrowUp') {
+            row.insertBefore(destination)
+        } else {
+            row.insertAfter(destination)
+        }
+        finishBandReorder(list, startingOrder)
+        row.find('.band-drag-handle').trigger('focus')
     })
 }
 

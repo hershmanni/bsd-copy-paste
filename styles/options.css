@@ -251,6 +251,47 @@ button.danger {
     margin-top: 8px;
 }
 
+.band-drag-handle {
+    width: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-color: #8da0b1;
+    background: #f7f9fb;
+    color: #52606d;
+    cursor: grab;
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1;
+    touch-action: none;
+    user-select: none;
+}
+
+.band-drag-handle:active,
+.ui-sortable-helper .band-drag-handle {
+    cursor: grabbing;
+}
+
+.band-row.band-dragging {
+    box-sizing: border-box;
+    padding: 6px;
+    border: 1px solid #aebbc6;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 8px 18px rgba(23, 32, 42, 0.18);
+    opacity: 0.9;
+}
+
+.band-sort-placeholder {
+    box-sizing: border-box;
+    visibility: visible !important;
+    min-height: 42px;
+    margin-top: 8px;
+    border: 2px dashed #007ac3;
+    border-radius: 6px;
+    background: #edf6fc;
+}
+
 .band-row input {
     width: 150px;
 }
@@ -300,5 +341,9 @@ button.danger {
     .band-row {
         align-items: stretch;
         flex-direction: column;
+    }
+
+    .band-drag-handle {
+        align-self: flex-start;
     }
 }
