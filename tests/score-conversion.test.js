@@ -89,11 +89,40 @@ test('first enabled matching rule wins and disabled rules are ignored', () => {
     assert.equal(scoreConversion.getShadowWarnings(config).length, 1)
 })
 
-test('unmatched outcomes retain legacy rounding and zero handling', () => {
+test('unmatched outcomes retain legacy rounding while legacy score preferences skip zero', () => {
     let settings = snapshot({ schemaVersion: 1, rules: [] }, { missingPref: 'score' })
     assert.equal(score(2.49, 'OTHER', settings).value, '2 ! !ex')
     assert.equal(score(2.5, 'OTHER', settings).value, '3 ! !ex')
-    assert.equal(score(0.4, 'OTHER', settings).value, 'N !ex')
+    assert.equal(score(0.4, 'OTHER', settings).status, 'skip')
+    assert.equal(settings.missingPref, 'skip')
+})
+
+test('missing-score handling supports only comment and skip without changing matched numeric zero', () => {
+    let commentSettings = snapshot(undefined, { missingPref: 'comment' })
+    let skipSettings = snapshot(undefined, { missingPref: 'skip' })
+    let emptyRules = { schemaVersion: scoreConversion.CONFIG_SCHEMA_VERSION, rules: [] }
+    let commentFallback = snapshot(emptyRules, { missingPref: 'comment' })
+    let skipFallback = snapshot(emptyRules, { missingPref: 'skip' })
+
+    ;[
+        score('', 'SEC.SFS', commentSettings),
+        score(4, 'SEC.SFS', commentSettings, { missing: true }),
+        score(0.4, 'OTHER', commentFallback)
+    ].forEach((result) => {
+        assert.equal(result.status, 'paste')
+        assert.equal(result.value, 'mi !ex')
+    })
+
+    ;[
+        score('', 'SEC.SFS', skipSettings),
+        score(4, 'SEC.SFS', skipSettings, { missing: true }),
+        score(0.4, 'OTHER', skipFallback)
+    ].forEach((result) => assert.equal(result.status, 'skip'))
+
+    assert.equal(score(0, 'SEC.SFS', commentSettings).value, 'E ! !ex')
+    assert.equal(score(0, 'SEC.SFS', skipSettings).value, 'E ! !ex')
+    assert.equal(scoreConversion.normalizeMissingPref('score', 'comment'), 'skip')
+    assert.equal(scoreConversion.normalizeMissingPref('unknown', 'comment'), 'skip')
 })
 
 test('missing and status precedence are deterministic', () => {
@@ -269,7 +298,7 @@ test('unsafe text and invalid thresholds are rejected', () => {
 })
 
 test('row preparation synthesizes missing records and reports ambiguous IDs', () => {
-    let settings = snapshot(undefined, { missingPref: 'score' })
+    let settings = snapshot(undefined, { missingPref: 'comment' })
     let submissions = [
         { synergy_id: '1', rubric_assessment: { target: { points: 4 } } },
         { synergy_id: '2', rubric_assessment: { other: { points: 3 } } },
@@ -288,8 +317,8 @@ test('row preparation synthesizes missing records and reports ambiguous IDs', ()
     assert.equal(prepared.ok, true)
     assert.deepEqual(prepared.rows.map((row) => row.result.status), ['paste', 'paste', 'paste', 'error'])
     assert.equal(prepared.rows[0].result.value, 'I ! !ex')
-    assert.equal(prepared.rows[1].result.value, 'N !ex')
-    assert.equal(prepared.rows[2].result.value, 'N !ex')
+    assert.equal(prepared.rows[1].result.value, 'mi !ex')
+    assert.equal(prepared.rows[2].result.value, 'mi !ex')
     assert.equal(prepared.summary.synthesized, 2)
     assert.equal(prepared.summary.duplicateSubmissionIds, 1)
     assert.equal(prepared.summary.outOfScopeSubmissions, 1)

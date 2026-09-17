@@ -10,8 +10,10 @@ body {
 }
 
 .options-shell {
+    box-sizing: border-box;
     width: min(1080px, calc(100% - 32px));
     margin: 24px auto 48px;
+    padding-top: 48px;
 }
 
 h1,
@@ -113,15 +115,14 @@ button:hover {
     filter: brightness(0.97);
 }
 
+button:focus-visible {
+    outline: 3px solid #007ac3;
+    outline-offset: 2px;
+}
+
 button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
-}
-
-button.primary {
-    border-color: #006eb8;
-    background: #007ac3;
-    color: #fff;
 }
 
 button.danger {
@@ -325,10 +326,32 @@ button.danger {
 }
 
 .options-actions {
-    margin-top: 20px;
+    position: fixed;
+    z-index: 100;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    margin: 0;
+}
+
+.options-actions-floating #back {
+    border-color: #52606d;
+    background: #fff;
+    box-shadow: 0 4px 14px rgba(23, 32, 42, 0.2);
+    font-weight: 600;
 }
 
 @media (max-width: 720px) {
+    .options-shell {
+        width: min(1080px, calc(100% - 20px));
+        margin-top: 12px;
+        padding-top: 52px;
+    }
+
+    .options-actions {
+        top: max(8px, env(safe-area-inset-top));
+        right: max(8px, env(safe-area-inset-right));
+    }
+
     .options-section-heading,
     .rule-heading,
     .options-preview-fields {

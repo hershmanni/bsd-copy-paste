@@ -98,7 +98,7 @@
 
     function normalizeMissingPref(value, fallback = 'skip') {
         let normalized = String(value || fallback || 'skip')
-        return ['skip', 'comment', 'score'].includes(normalized) ? normalized : 'skip'
+        return ['skip', 'comment'].includes(normalized) ? normalized : 'skip'
     }
 
     function normalizeTextOutput(value, path) {
@@ -407,8 +407,6 @@
         switch (normalizeMissingPref(missingPref, 'skip')) {
             case 'comment':
                 return { status: 'paste', value: 'mi !ex', reason: reason, source: 'missing' }
-            case 'score':
-                return { status: 'paste', value: 'N !ex', reason: reason, source: 'missing' }
             case 'skip':
             default:
                 return { status: 'skip', reason: reason || 'Missing score is configured to skip.' }

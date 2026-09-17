@@ -18,20 +18,172 @@ function assertOrder(text, first, second, context) {
     assert.ok(firstIndex < secondIndex, `${first} must load before ${second} in ${context}`)
 }
 
+function createChromeEvent() {
+    let listeners = []
+    return {
+        listeners,
+        hasListener(listener) {
+            return listeners.includes(listener)
+        },
+        addListener(listener) {
+            listeners.push(listener)
+        }
+    }
+}
+
+function selectStorageValues(store, keys) {
+    if (typeof keys === 'string') {
+        return Object.prototype.hasOwnProperty.call(store, keys) ? { [keys]: store[keys] } : {}
+    }
+    if (Array.isArray(keys)) {
+        return Object.fromEntries(keys.filter((key) => Object.prototype.hasOwnProperty.call(store, key)).map((key) => [key, store[key]]))
+    }
+    if (keys && typeof keys === 'object') {
+        return Object.fromEntries(Object.entries(keys).map(([key, fallback]) => [
+            key,
+            Object.prototype.hasOwnProperty.call(store, key) ? store[key] : fallback
+        ]))
+    }
+    return { ...store }
+}
+
+function createStorageArea(store, writes = []) {
+    return {
+        async get(keys) {
+            return selectStorageValues(store, keys)
+        },
+        async set(values) {
+            Object.assign(store, values)
+            writes.push({ ...values })
+        },
+        async clear() {
+            Object.keys(store).forEach((key) => delete store[key])
+        },
+        async remove(keys) {
+            let removals = Array.isArray(keys) ? keys : [keys]
+            removals.forEach((key) => delete store[key])
+        },
+        async setAccessLevel(options) {
+            assert.equal(options.accessLevel, 'TRUSTED_CONTEXTS')
+        }
+    }
+}
+
+async function flushAsyncWork() {
+    for (let i = 0; i < 6; i++) {
+        await new Promise((resolve) => setImmediate(resolve))
+    }
+}
+
+function loadBackgroundHarness({ activeTabs = [], syncStore = {}, sessionStore = {}, localStore = {} } = {}) {
+    let events = {
+        runtimeMessage: createChromeEvent(),
+        installed: createChromeEvent(),
+        startup: createChromeEvent(),
+        actionClicked: createChromeEvent(),
+        tabActivated: createChromeEvent(),
+        tabUpdated: createChromeEvent(),
+        tabRemoved: createChromeEvent(),
+        sidePanelOpened: createChromeEvent(),
+        sidePanelClosed: createChromeEvent()
+    }
+    let calls = {
+        opened: [],
+        closed: [],
+        panelOptions: [],
+        popups: [],
+        syncWrites: []
+    }
+    let tabsById = new Map(activeTabs.map((tab) => [tab.id, tab]))
+    let gradebookChecks = new Map()
+    let chrome = {
+        runtime: {
+            id: 'test-extension-id',
+            lastError: null,
+            onMessage: events.runtimeMessage,
+            onInstalled: events.installed,
+            onStartup: events.startup,
+            getURL(pathname) {
+                return `chrome-extension://test-extension-id/${pathname}`
+            }
+        },
+        action: {
+            onClicked: events.actionClicked,
+            async setPopup(options) {
+                calls.popups.push({ ...options })
+            }
+        },
+        tabs: {
+            onActivated: events.tabActivated,
+            onUpdated: events.tabUpdated,
+            onRemoved: events.tabRemoved,
+            async query() {
+                return activeTabs
+            },
+            async get(tabId) {
+                if (!tabsById.has(tabId)) {
+                    throw new Error('Tab not found')
+                }
+                return tabsById.get(tabId)
+            },
+            sendMessage(tabId, message, callback) {
+                callback(gradebookChecks.get(tabId) || { ok: false, eligible: false })
+            }
+        },
+        sidePanel: {
+            onOpened: events.sidePanelOpened,
+            onClosed: events.sidePanelClosed,
+            async open(options) {
+                calls.opened.push({ ...options })
+            },
+            async close(options) {
+                calls.closed.push({ ...options })
+            },
+            async setOptions(options) {
+                calls.panelOptions.push({ ...options })
+            }
+        },
+        storage: {
+            sync: createStorageArea(syncStore, calls.syncWrites),
+            session: createStorageArea(sessionStore),
+            local: createStorageArea(localStore),
+            onChanged: createChromeEvent()
+        },
+        scripting: {
+            async executeScript() {
+                return []
+            }
+        }
+    }
+    let context = vm.createContext({
+        chrome,
+        console: { log() {}, warn() {} },
+        importScripts() {},
+        setTimeout,
+        clearTimeout,
+        URL,
+        fetch,
+        FormData
+    })
+    vm.runInContext(read('scripts/private-data.js'), context, { filename: 'scripts/private-data.js' })
+    vm.runInContext(read('scripts/score-conversion.js'), context, { filename: 'scripts/score-conversion.js' })
+    vm.runInContext(read('scripts/background.js'), context, { filename: 'scripts/background.js' })
+    return { calls, chrome, context, events, gradebookChecks, localStore, sessionStore, syncStore, tabsById }
+}
+
 test('shared score conversion engine loads before every consumer', () => {
     let manifest = JSON.parse(read('manifest.json'))
     let synergyScripts = manifest.content_scripts[0].js
     assert.ok(synergyScripts.indexOf('scripts/score-conversion.js') < synergyScripts.indexOf('scripts/synergy.js'))
 
     assertOrder(read('sidepanel.html'), 'scripts/score-conversion.js', 'scripts/sidepanel.js', 'sidepanel.html')
+    assertOrder(read('sidepanel.html'), 'scripts/private-data.js', 'scripts/sidepanel.js', 'sidepanel.html')
     assertOrder(read('options.html'), 'scripts/score-conversion.js', 'scripts/options.js', 'options.html')
 
-    let popup = read('scripts/popup.js')
-    let injectionOrder = "'scripts/jquery-3.6.3.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js'"
-    assert.equal(popup.split(injectionOrder).length - 1, 2)
+    let injectionOrder = "'scripts/jquery-3.7.1.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js'"
 
     let background = read('scripts/background.js')
-    assert.match(background, /^importScripts\('score-conversion\.js'\)/)
+    assert.match(background, /^importScripts\('private-data\.js', 'score-conversion\.js'\)/)
     assert.ok(background.includes(injectionOrder))
 })
 
@@ -67,22 +219,106 @@ test('score table shows the prepared Synergy score for mapped students', () => {
     assert.ok(sidepanelStyles.includes('.bsd-score-table-synergy-score-error'))
 })
 
+test('Assignment Helper reuses the score table with planned and comparable targets separated', () => {
+    let sidepanel = read('scripts/sidepanel.js')
+    let sidepanelHtml = read('sidepanel.html')
+
+    assert.equal(sidepanelHtml.split('id="bsd-score-table-modal"').length - 1, 1)
+    assert.ok(sidepanelHtml.includes('id="bsd-copy-canvas-assignment-show-score-table"'))
+    assertOrder(
+        sidepanelHtml,
+        'id="bsd-copy-canvas-assignment-meta"',
+        'id="bsd-copy-canvas-assignment-show-score-table"',
+        'Assignment Helper metadata actions'
+    )
+    assert.ok(sidepanel.includes('openScoreTableModalForAssignmentHelper('))
+    assert.ok(sidepanel.includes('getScoreTableDisplayTargetsForHelper(assignment)'))
+    assert.ok(sidepanel.includes('getAssignmentHelperSynergyComparison('))
+    assert.ok(sidepanel.includes('displayTargets: displayTargets'))
+    assert.ok(sidepanel.includes('comparisonTargets: comparison.targets'))
+    assert.ok(sidepanel.includes("mode: 'no_assignment_match'"))
+    assert.ok(sidepanel.includes('normalizeForMatch(assignmentName) === normalizedCanvasTitle'))
+    assertOrder(
+        sidepanel,
+        'let context = await requestSynergyMapperContext(tab.id)',
+        'comparison = getAssignmentHelperSynergyComparison(',
+        'Assignment Helper live comparison'
+    )
+    assert.ok(sidepanel.includes("requireCompleteComparison: scoreTableState.contextMode === 'helper'"))
+})
+
+test('score table markup exposes semantic and textual comparison context', () => {
+    let sidepanel = read('scripts/sidepanel.js')
+    let sidepanelHtml = read('sidepanel.html')
+
+    assert.ok(sidepanelHtml.includes('<caption id="bsd-score-table-caption"'))
+    assert.ok(sidepanel.includes('<th scope="col" aria-sort='))
+    assert.ok(sidepanel.includes('Planned values are shown without changed/unchanged highlighting.'))
+    assert.ok(sidepanel.includes("toggle.attr('aria-expanded'"))
+    assert.ok(sidepanel.includes('returnFocusEl.focus()'))
+})
+
 test('mapper surfaces use one compact Settings entry point', () => {
     let sidepanelHtml = read('sidepanel.html')
     let synergy = read('scripts/synergy.js')
     let settingsHtml = read('options.html')
 
-    ;[sidepanelHtml, synergy].forEach((surface) => {
-        assert.ok(surface.includes('aria-label="Settings"'))
-        assert.ok(surface.includes('>⚙</span>'))
-        assertOrder(surface, 'id="bsd-paste-all"', 'id="bsd-open-options"', 'mapper actions')
-        assert.equal(surface.includes('bsd-round-up-from'), false)
-        assert.equal(surface.includes('bsd-missing-pref'), false)
-    })
+    assert.ok(sidepanelHtml.includes('aria-label="Settings"'))
+    assert.ok(sidepanelHtml.includes('>⚙</span>'))
+    assertOrder(sidepanelHtml, 'id="bsd-paste-all"', 'id="bsd-open-options"', 'mapper actions')
+    assert.equal(sidepanelHtml.includes('bsd-round-up-from'), false)
+    assert.equal(sidepanelHtml.includes('bsd-missing-pref'), false)
+    assert.equal(synergy.includes('bsd-mapper-panel'), false)
     assert.ok(settingsHtml.includes('BSD Grade Sync Settings'))
     assert.ok(settingsHtml.includes('id="amount"'))
     assert.ok(settingsHtml.includes('id="missing"'))
     assert.ok(settingsHtml.includes('Score conversion rules'))
+})
+
+test('mapper tile rows share assignment columns and course loading keeps the full list', () => {
+    let sidepanel = read('scripts/sidepanel.js')
+    let sidepanelStyles = read('styles/sidepanel.css')
+
+    assert.match(
+        sidepanelStyles,
+        /\.bsd-card-assignment-meta-row\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, 1fr\) auto;/s
+    )
+    assert.match(
+        sidepanelStyles,
+        /\.bsd-map-card\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, 1fr\) auto;/s
+    )
+    assert.match(
+        sidepanelStyles,
+        /\.bsd-assignment-wrap,\s*\.bsd-standards-wrap\s*\{[^}]*grid-template-columns:\s*subgrid;/s
+    )
+    assert.match(
+        sidepanelStyles,
+        /\.bsd-map-row\s*\{[^}]*grid-template-columns:\s*subgrid;/s
+    )
+    assert.ok(sidepanel.includes('mapperState.canvasCourses = allCourses'))
+    assert.ok(sidepanel.includes('BsdPrivateData.saveCatalog({ canvasCourses: allCourses }'))
+    assert.ok(sidepanel.includes('mapperState.canvasCourses = (Array.isArray(privateSnapshot.canvasCourses)'))
+    assert.ok(sidepanel.includes('BsdPrivateData.loadSnapshot()'))
+    assert.equal(sidepanel.includes('courses = rosterMatchResult.courses'), false)
+    assert.equal(sidepanel.includes('getCanvasCourseNameForId(selectedFromStoredMatch, courses)'), false)
+    assert.ok(sidepanel.includes('showing all Canvas courses.'))
+})
+
+test('restoring a saved Canvas course continues loading the full course list', () => {
+    let sidepanel = read('scripts/sidepanel.js')
+    let start = sidepanel.indexOf('async function initializeCanvasSourceUi()')
+    let end = sidepanel.indexOf('\nfunction wireBackgroundEvents()', start)
+    let initializeCanvasSourceUi = sidepanel.slice(start, end)
+
+    assert.ok(start >= 0)
+    assert.ok(end > start)
+    assert.ok(initializeCanvasSourceUi.includes('Loading all Canvas courses...'))
+    assert.equal(initializeCanvasSourceUi.includes('Click "Load Courses" to change it.'), false)
+    assert.equal(initializeCanvasSourceUi.includes('\n        return\n'), false)
+    assert.equal(
+        (initializeCanvasSourceUi.match(/await loadCanvasCourses\(false\)/g) || []).length,
+        1
+    )
 })
 
 test('Settings supports reordering rules and their individual thresholds', () => {
@@ -107,13 +343,109 @@ test('Settings supports reordering rules and their individual thresholds', () =>
     assert.ok(settingsStyles.includes('.band-sort-placeholder'))
 })
 
+test('Settings autosaves valid changes and exposes only Comment or Skip for missing scores', () => {
+    let settingsHtml = read('options.html')
+    let settingsScript = read('scripts/options.js')
+    let settingsStyles = read('styles/options.css')
+    let background = read('scripts/background.js')
+
+    assert.equal(settingsHtml.includes('id="save"'), false)
+    assert.equal(settingsHtml.includes('value="score"'), false)
+    assert.equal(settingsHtml.split('name="missing"').length - 1, 2)
+    assert.ok(settingsHtml.includes('value="comment"'))
+    assert.ok(settingsHtml.includes('value="skip"'))
+    assert.ok(settingsHtml.includes('id="status" class="options-status" aria-live="polite"'))
+    assert.ok(settingsHtml.includes('aria-describedby="explanation status"'))
+    assert.ok(settingsHtml.includes('class="options-actions options-actions-floating"'))
+    assertOrder(settingsHtml, 'class="options-actions options-actions-floating"', '<header>', 'Settings close action')
+    assert.ok(settingsStyles.includes('position: fixed'))
+    assert.ok(settingsStyles.includes('env(safe-area-inset-top)'))
+    assert.ok(settingsStyles.includes('button:focus-visible'))
+
+    assert.ok(settingsScript.includes('const autosaveDelayMs = 300'))
+    assert.ok(settingsScript.includes('async function drainAutosaveQueue()'))
+    assert.ok(settingsScript.includes('await chrome.storage.sync.set(saveRequest.payload)'))
+    assert.ok(settingsScript.includes("setStatus('Saving settings…')"))
+    assert.ok(settingsScript.includes("setStatus('Settings saved automatically.', 'success')"))
+    assert.ok(settingsScript.includes("setStatus('Finish this change to save it.')"))
+    assert.ok(settingsScript.includes("$('#preview-outcome, #preview-score').on('input', updateValidationAndPreview)"))
+    assert.equal(settingsScript.includes('function saveOptions('), false)
+    assert.equal(settingsScript.includes("$('#save')"), false)
+
+    assert.ok(background.includes("if (items.missingPref === 'score')"))
+    assert.ok(background.includes("await chrome.storage.sync.set({ missingPref: 'skip' })"))
+})
+
+test('side panel lifecycle is tab-specific, restores across tab changes, and migrates legacy settings', async () => {
+    let syncStore = { missingPref: 'score' }
+    let harness = loadBackgroundHarness({ syncStore })
+    await flushAsyncWork()
+
+    assert.equal(syncStore.missingPref, 'skip')
+    assert.deepEqual(harness.calls.syncWrites, [{ missingPref: 'skip' }])
+    assert.equal(harness.events.actionClicked.listeners.length, 1)
+    assert.equal(harness.events.tabActivated.listeners.length, 1)
+    assert.equal(harness.events.sidePanelOpened.listeners.length, 1)
+
+    await harness.events.sidePanelOpened.listeners[0]({ windowId: 7, tabId: 11 })
+    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], 11)
+
+    let canvasTab = { id: 22, windowId: 7, url: 'https://example.instructure.com/courses/1' }
+    harness.tabsById.set(canvasTab.id, canvasTab)
+    await harness.events.tabActivated.listeners[0]({ windowId: 7, tabId: canvasTab.id })
+    assert.equal(harness.calls.closed.some((options) => options.tabId === 11), false)
+    assert.ok(harness.calls.panelOptions.some((options) => options.tabId === canvasTab.id && options.enabled === false))
+    assert.ok(harness.calls.popups.some((options) => options.tabId === canvasTab.id && options.popup === 'popup_info.html'))
+    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], 11)
+
+    let synergyTab = {
+        id: 33,
+        windowId: 7,
+        url: 'https://synergy.beaverton.k12.or.us/POV_TXP_MAIN.aspx'
+    }
+    harness.tabsById.set(synergyTab.id, synergyTab)
+    harness.gradebookChecks.set(synergyTab.id, { ok: true, eligible: true, reason: 'OK' })
+    await harness.events.actionClicked.listeners[0](synergyTab)
+    assert.ok(harness.calls.opened.some((options) => options.tabId === synergyTab.id))
+    assert.ok(harness.calls.panelOptions.some((options) => (
+        options.tabId === synergyTab.id && options.enabled === true && options.path === 'sidepanel.html'
+    )))
+    assert.ok(harness.calls.popups.some((options) => options.tabId === synergyTab.id && options.popup === ''))
+
+    await harness.events.sidePanelOpened.listeners[0]({ windowId: 7, tabId: synergyTab.id })
+    let eligibilityResponse = await new Promise((resolve) => {
+        let keepChannelOpen = harness.events.runtimeMessage.listeners[0]({
+            from: 'synergy.js',
+            to: 'background.js',
+            title: 'gradebook_eligibility_changed',
+            eligible: false
+        }, { id: 'test-extension-id', tab: synergyTab }, resolve)
+        assert.equal(keepChannelOpen, true)
+    })
+    assert.equal(eligibilityResponse.ok, true)
+    assert.equal(Object.keys(eligibilityResponse).length, 1)
+    assert.ok(harness.calls.closed.some((options) => options.tabId === synergyTab.id))
+    assert.ok(harness.calls.panelOptions.some((options) => options.tabId === synergyTab.id && options.enabled === false))
+    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], undefined)
+
+    let manifest = JSON.parse(read('manifest.json'))
+    assert.equal(manifest.minimum_chrome_version, '141')
+    assert.equal(Object.prototype.hasOwnProperty.call(manifest, 'side_panel'), false)
+
+    let synergy = read('scripts/synergy.js')
+    assert.ok(synergy.includes("docs[i].querySelector('div.PageTitle')"))
+    assert.equal(synergy.includes("$(docs[i]).find('div.PageTitle')"), false)
+    assert.ok(synergy.includes('new MutationObserver(scheduleEligibilityCheck)'))
+    assert.ok(synergy.includes("title: 'gradebook_eligibility_changed'"))
+})
+
 test('legacy behavior-target conversion identifiers are absent from executable sources', () => {
     let obsoleteTargetMarker = ['B', 'L', 'T'].join('')
     let obsoleteConverterName = ['use', 'cgr'].join('_')
     let executable = [
         'scripts/background.js',
         'scripts/options.js',
-        'scripts/popup.js',
+        'scripts/private-data.js',
         'scripts/sidepanel.js',
         'scripts/synergy.js',
         'scripts/score-conversion.js'
@@ -122,4 +454,64 @@ test('legacy behavior-target conversion identifiers are absent from executable s
     assert.equal(executable.includes(obsoleteTargetMarker), false)
     assert.equal(executable.includes(obsoleteConverterName), false)
     assert.equal(executable.includes('N !ex" or "R !ex'), false)
+})
+
+test('clearing private session data preserves mappings and synchronized settings', async () => {
+    let localStore = {}
+    let harness = loadBackgroundHarness({
+        syncStore: { roundUpFrom: 0.5, missingPref: 'skip' },
+        localStore
+    })
+    await flushAsyncWork()
+    await harness.chrome.storage.local.set({
+        assignments: [{ id: 'demo-assignment' }],
+        submissions: [],
+        synergyColumnMappings: [{ col_index: '4' }]
+    })
+    await harness.chrome.storage.session.set({
+        'bsd.private.v1.catalog': { generation: 0, courseIds: ['123'] },
+        'bsd.private.v1.course.123': { generation: 0, courseId: '123' },
+        'bsdOpenSidePanelTab.7': 11
+    })
+    assert.equal(harness.chrome.contextMenus, undefined)
+    let response = await new Promise((resolve) => {
+        let pending = harness.events.runtimeMessage.listeners[0]({
+            from: 'sidepanel.js', to: 'background.js', title: 'clear_private_session_data'
+        }, {
+            id: 'test-extension-id',
+            url: 'chrome-extension://test-extension-id/sidepanel.html'
+        }, resolve)
+        assert.equal(pending, true)
+    })
+    assert.equal(response.ok, true)
+    assert.equal(response.generation, 1)
+    assert.equal(localStore.assignments, undefined)
+    assert.equal(localStore.submissions, undefined)
+    assert.deepEqual(localStore.synergyColumnMappings, [{ col_index: '4' }])
+    assert.equal(harness.sessionStore['bsd.private.v1.catalog'], undefined)
+    assert.equal(harness.sessionStore['bsd.private.v1.course.123'], undefined)
+    assert.equal(harness.sessionStore['bsd.private.v1.generation'], 1)
+    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], 11)
+    assert.equal(harness.syncStore.roundUpFrom, 0.5)
+    assert.equal(harness.syncStore.missingPref, 'skip')
+})
+
+test('private-data clearing rejects messages that are not from the side panel', async () => {
+    let harness = loadBackgroundHarness()
+    await flushAsyncWork()
+    await harness.chrome.storage.session.set({
+        'bsd.private.v1.catalog': { generation: 0, courseIds: ['synthetic-course'] }
+    })
+
+    let response = await new Promise((resolve) => {
+        let pending = harness.events.runtimeMessage.listeners[0]({
+            from: 'sidepanel.js', to: 'background.js', title: 'clear_private_session_data'
+        }, {
+            id: 'different-extension-id',
+            url: 'chrome-extension://different-extension-id/sidepanel.html'
+        }, resolve)
+        assert.equal(pending, false)
+    })
+    assert.equal(response.ok, false)
+    assert.ok(harness.sessionStore['bsd.private.v1.catalog'])
 })

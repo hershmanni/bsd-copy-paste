@@ -4,9 +4,6 @@ const manualAlignmentsByPairStorageKey = 'manualAlignmentsByPair'
 const pasteAllExclusionsByPairStorageKey = 'pasteAllExclusionsByPair'
 const synergyCanvasMatchStorageKey = 'synergyCanvasCourseMatches'
 const mapperSortMethodStorageKey = 'mapperSortMethod'
-const canvasAssignmentsByCourseStorageKey = 'canvasAssignmentsByCourse'
-const submissionsByAssignmentByCourseStorageKey = 'submissionsByAssignmentByCourse'
-const canvasSubmissionSyncByCourseStorageKey = 'canvasSubmissionSyncByCourse'
 const defaultMapperSortMethod = 'canvas_recent_desc'
 const canvasSubmissionsFetchConcurrency = 6
 const canvasAssignmentsFetchConcurrency = 4
@@ -33,6 +30,7 @@ let mapperState = {
     submissionsByAssignmentByCourse: {},
     canvasSubmissionSyncByCourse: {},
     canvasStudentsByCourse: {},
+    privacyGeneration: 0,
     canvasAuthRequired: false,
     viewMode: 'view_by_assignment',
     columns: [],
@@ -57,6 +55,7 @@ let refreshInFlight = false
 let canvasFetchInFlight = false
 let refreshActionInFlight = false
 let canvasFetchController = null
+let canvasFetchGeneration = 0
 let clipboardCopyWarningShown = false
 let clipboardCopyTooltipHideTimer = null
 let pasteAllToastHideTimer = null
@@ -67,11 +66,15 @@ let canvasFetchProgressState = {
     active: 0
 }
 let scoreTableState = {
+    contextMode: 'mapper',
     assignmentId: '',
     sourceSubmissionCount: 0,
     submissions: [],
     rubrics: [],
-    mappedTargets: [],
+    displayTargets: [],
+    comparisonTargets: [],
+    comparisonMode: 'none',
+    comparisonMessage: '',
     compareByStudentId: {},
     previewStatus: 'idle',
     previewSummary: null,
@@ -81,7 +84,8 @@ let scoreTableState = {
     sortKey: 'synergy_order',
     sortDirection: 'asc',
     previewRequestId: 0,
-    settingsFingerprint: ''
+    settingsFingerprint: '',
+    returnFocusEl: null
 }
 
 function setMapperStatus(text, isError = false) {
@@ -163,10 +167,27 @@ function isSynergyUrl(url) {
 }
 
 function isCanvasUrl(url) {
-    return Boolean(
-        url &&
-        String(url).match(/^https\:\/\/[^/]*instructure\.com\//)
-    )
+    return Boolean(parseCanvasUrl(url))
+}
+
+function parseCanvasUrl(url) {
+    try {
+        let parsed = new URL(String(url || ''))
+        let hostname = String(parsed.hostname || '').toLowerCase()
+        if (
+            parsed.protocol !== 'https:' ||
+            !hostname.endsWith('.instructure.com') ||
+            hostname === 'instructure.com' ||
+            parsed.username ||
+            parsed.password ||
+            (parsed.port && parsed.port !== '443')
+        ) {
+            return null
+        }
+        return parsed
+    } catch (e) {
+        return null
+    }
 }
 
 async function getActiveTab() {
@@ -787,14 +808,34 @@ async function requestSynergyPaste(tabId, mapping) {
         throw new Error('Mapped Canvas target was not found. Refresh and try again.')
     }
     let operationMapping = {
-        ...mapping,
+        col_index: String(mapping.col_index || ''),
+        assignment_id: String(mapping.assignment_id || ''),
+        rubric_id: String(mapping.rubric_id || ''),
         outcome_name: BsdScoreConversion.normalizeOutcomeName(rubric.alt_code)
+    }
+    let submissions = compactSubmissionsForCache(
+        mapperState.submissionsByAssignment[String(mapping.assignment_id)] || []
+    ).map((submission) => ({
+        synergy_id: String(submission.synergy_id || ''),
+        excused: Boolean(submission.excused),
+        late: Boolean(submission.late),
+        missing: Boolean(submission.missing),
+        rubric_assessment: submission.rubric_assessment
+    }))
+    if (submissions.length === 0) {
+        throw new Error('No fetched submissions for selected assignment.')
     }
     let response = await sendMessageToTab(tabId, {
         from: 'sidepanel.js',
         to: 'synergy.js',
         title: 'paste_mapping',
         mapping: operationMapping,
+        target: {
+            assignmentId: String(assignment.id || ''),
+            rubricId: String(rubric.id || ''),
+            outcomeName: operationMapping.outcome_name
+        },
+        submissions: submissions,
         settingsSnapshot: mapperState.settingsSnapshot
     })
 
@@ -878,7 +919,12 @@ function getCanvasAssignmentUrl(assignment) {
 
     let directUrl = String(assignment.html_url || assignment.assignment_url || '').trim()
     if (directUrl) {
-        return directUrl
+        let parsed = parseCanvasUrl(directUrl)
+        let selectedBaseUrl = normalizeCanvasBaseUrl(mapperState.canvasBaseUrl || '')
+        if (parsed && (!selectedBaseUrl || parsed.origin === selectedBaseUrl)) {
+            return parsed.href
+        }
+        return ''
     }
 
     let baseUrl = normalizeCanvasBaseUrl(mapperState.canvasBaseUrl || '')
@@ -992,9 +1038,13 @@ function getScoreTableRawSubmissionsForAssignment(assignmentId) {
     return Array.isArray(submissions) ? submissions.slice() : []
 }
 
-function getCurrentSynergyStudentOrderMap() {
+function getCurrentSynergyStudentOrderMap(studentIds = null) {
     let orderMap = {}
-    let ids = Array.isArray(mapperState.synergyStudentIds) ? mapperState.synergyStudentIds : []
+    let ids = Array.isArray(studentIds)
+        ? studentIds
+        : Array.isArray(mapperState.synergyStudentIds)
+            ? mapperState.synergyStudentIds
+            : []
     ids.forEach((id, idx) => {
         let normalized = normalizeSynergyId(id)
         if (!normalized || Object.prototype.hasOwnProperty.call(orderMap, normalized)) {
@@ -1003,6 +1053,35 @@ function getCurrentSynergyStudentOrderMap() {
         orderMap[normalized] = idx + 1
     })
     return orderMap
+}
+
+function buildScoreTableTarget(rubric, overrides = {}) {
+    let safeRubric = rubric && typeof rubric === 'object' ? rubric : {}
+    let rubricId = String(safeRubric.id || overrides.rubric_id || '').trim()
+    if (!rubricId) {
+        return null
+    }
+
+    let rubricLabel = normalizeHeaderText(
+        overrides.rubric_label || safeRubric.alt_code || rubricId
+    )
+    let outcomeName = BsdScoreConversion.normalizeOutcomeName(
+        overrides.outcome_name || safeRubric.alt_code || ''
+    )
+    let appliedRule = mapperState.settingsSnapshot
+        ? BsdScoreConversion.findMatchingRule(outcomeName, mapperState.settingsSnapshot.config)
+        : null
+
+    return {
+        col_index: String(overrides.col_index || '').trim(),
+        rubric_id: rubricId,
+        synergy_alt: normalizeHeaderText(overrides.synergy_alt || rubricLabel),
+        rubric_label: rubricLabel,
+        outcome_name: outcomeName,
+        rule_id: appliedRule ? appliedRule.id : '',
+        rule_label: appliedRule ? appliedRule.label : 'Fallback rounding',
+        conversion_type: appliedRule ? appliedRule.conversion.type : 'legacy_rounding'
+    }
 }
 
 function getEmptyScoreTablePreviewSummary() {
@@ -1067,12 +1146,7 @@ function getScoreTableMappedTargetsForCard(card, assignment) {
         let selectedSynAltOption = row.find('.bsd-syn-alt-select option:selected')
         let selectedCanvasAltOption = row.find('.bsd-canvas-alt-select option:selected')
         let rubric = rubricById[rubricId] || null
-        let outcomeName = BsdScoreConversion.normalizeOutcomeName(rubric && rubric.alt_code ? rubric.alt_code : '')
-        let appliedRule = mapperState.settingsSnapshot
-            ? BsdScoreConversion.findMatchingRule(outcomeName, mapperState.settingsSnapshot.config)
-            : null
-
-        targets.push({
+        let target = buildScoreTableTarget(rubric, {
             col_index: colIndex,
             rubric_id: rubricId,
             synergy_alt: normalizeHeaderText(
@@ -1085,44 +1159,128 @@ function getScoreTableMappedTargetsForCard(card, assignment) {
                 selectedCanvasAltOption.attr('data-full-label') ||
                 (rubric && rubric.alt_code ? rubric.alt_code : '') ||
                 rubricId
-            ),
-            outcome_name: outcomeName,
-            rule_id: appliedRule ? appliedRule.id : '',
-            rule_label: appliedRule ? appliedRule.label : 'Fallback rounding',
-            conversion_type: appliedRule ? appliedRule.conversion.type : 'legacy_rounding'
+            )
         })
+        if (target) {
+            targets.push(target)
+        }
     })
 
     return targets
 }
 
-function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByStudentId, settingsSnapshot) {
+function getScoreTableDisplayTargetsForHelper(assignment) {
+    return getRubrics(assignment)
+        .map((rubric) => buildScoreTableTarget(rubric))
+        .filter(Boolean)
+}
+
+function getAssignmentHelperSynergyComparison(assignment, columns) {
+    let grouped = getSynergyColumnsByAssignment(Array.isArray(columns) ? columns : [])
+    let normalizedCanvasTitle = normalizeForMatch(assignment && assignment.name ? assignment.name : '')
+    let exactMatches = Object.keys(grouped).filter((assignmentName) => {
+        return normalizedCanvasTitle && normalizeForMatch(assignmentName) === normalizedCanvasTitle
+    })
+
+    if (exactMatches.length === 0) {
+        return {
+            mode: 'no_assignment_match',
+            message: 'No exact Synergy assignment-title match was found. Planned values are shown without changed/unchanged highlighting.',
+            targets: []
+        }
+    }
+    if (exactMatches.length > 1) {
+        return {
+            mode: 'ambiguous_assignment_match',
+            message: 'More than one Synergy assignment has the same normalized title. Planned values are shown without changed/unchanged highlighting.',
+            targets: []
+        }
+    }
+
+    let matchedAssignmentName = exactMatches[0]
+    let rubrics = getRubrics(assignment)
+    let targets = []
+    ;(grouped[matchedAssignmentName] || []).forEach((column) => {
+        let synergyAlt = getSynergyColumnAltText(column)
+        let matchedRubric = findBestAltMatch(synergyAlt, rubrics, altMatchThreshold)
+        if (!matchedRubric || !matchedRubric.item) {
+            return
+        }
+        let target = buildScoreTableTarget(matchedRubric.item, {
+            col_index: String(column && column.col_index ? column.col_index : ''),
+            synergy_alt: synergyAlt
+        })
+        if (target && target.col_index) {
+            targets.push(target)
+        }
+    })
+
+    if (targets.length === 0) {
+        return {
+            mode: 'no_alt_matches',
+            message: `Synergy assignment “${matchedAssignmentName}” exists, but none of its visible ALT columns matched a Canvas target. Planned values are shown without changed/unchanged highlighting.`,
+            targets: []
+        }
+    }
+
+    return {
+        mode: 'matched',
+        message: `Comparing against the existing Synergy assignment “${matchedAssignmentName}”.`,
+        targets: targets
+    }
+}
+
+function buildScoreTableCompareState({
+    submissions,
+    displayTargets,
+    comparisonTargets,
+    previewCellsByStudentId,
+    settingsSnapshot,
+    visibleStudentIds = null,
+    requireCompleteComparison = false,
+    contextMode = 'mapper'
+}) {
     let byStudentId = {}
     let summary = getEmptyScoreTablePreviewSummary()
-    let groupedTargets = {}
+    let groupedDisplayTargets = {}
+    let groupedComparisonTargets = {}
     let syntheticByStudentId = {}
 
-    ;(Array.isArray(mappedTargets) ? mappedTargets : []).forEach((target) => {
+    ;(Array.isArray(displayTargets) ? displayTargets : []).forEach((target) => {
         let rubricId = String(target && target.rubric_id ? target.rubric_id : '').trim()
         if (!rubricId) {
             return
         }
-        if (!groupedTargets[rubricId]) {
-            groupedTargets[rubricId] = []
+        if (!groupedDisplayTargets[rubricId]) {
+            groupedDisplayTargets[rubricId] = []
         }
-        groupedTargets[rubricId].push(target)
+        groupedDisplayTargets[rubricId].push(target)
+    })
+
+    ;(Array.isArray(comparisonTargets) ? comparisonTargets : []).forEach((target) => {
+        let rubricId = String(target && target.rubric_id ? target.rubric_id : '').trim()
+        let colIndex = String(target && target.col_index ? target.col_index : '').trim()
+        if (!rubricId || !colIndex) {
+            return
+        }
+        if (!groupedComparisonTargets[rubricId]) {
+            groupedComparisonTargets[rubricId] = []
+        }
+        groupedComparisonTargets[rubricId].push(target)
     })
 
     let visibleSynergyIds = Object.keys(ensurePlainObject(previewCellsByStudentId))
     if (visibleSynergyIds.length === 0) {
-        visibleSynergyIds = Array.isArray(mapperState.synergyStudentIds)
-            ? mapperState.synergyStudentIds.slice()
-            : []
+        visibleSynergyIds = Array.isArray(visibleStudentIds)
+            ? visibleStudentIds.slice()
+            : Array.isArray(mapperState.synergyStudentIds)
+                ? mapperState.synergyStudentIds.slice()
+                : []
     }
 
-    Object.keys(groupedTargets).forEach((rubricId) => {
-        let targets = groupedTargets[rubricId]
-        let firstTarget = targets[0] || {}
+    Object.keys(groupedDisplayTargets).forEach((rubricId) => {
+        let targets = groupedComparisonTargets[rubricId] || []
+        let firstTarget = groupedDisplayTargets[rubricId][0] || {}
         let prepared = BsdScoreConversion.preparePasteRows({
             visibleSynergyIds: visibleSynergyIds,
             submissions: submissions,
@@ -1144,6 +1302,9 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
                     rowCompared: 0,
                     rowMatched: 0,
                     rowUnchanged: false,
+                    pasteTargetCount: 0,
+                    fullyComparedPasteTargetCount: 0,
+                    hasPreviewError: false,
                     rubrics: {}
                 }
             }
@@ -1154,14 +1315,19 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
                 : result.source === 'legacy_rounding'
                     ? ' Uses fallback rounding.'
                     : ''
+            let pasteValueText = String(result.value == null ? '' : result.value)
             let pasteState = {
                 pasteStatus: String(result.status || 'error'),
-                pasteValue: result.status === 'paste' ? String(result.value == null ? '' : result.value) : '',
+                pasteValue: result.status === 'paste' ? pasteValueText : '',
                 pasteReason: String(result.reason || ''),
                 pasteTitle: result.status === 'paste'
-                    ? `Will paste ${String(result.value == null ? '' : result.value)}.${ruleText}`
+                    ? contextMode === 'helper'
+                        ? `Planned Synergy value: ${pasteValueText}.${ruleText}`
+                        : `Will paste ${pasteValueText}.${ruleText}`
                     : result.status === 'skip'
-                        ? `Will not paste: ${result.reason || 'Current settings skip this value.'}${ruleText}`
+                        ? contextMode === 'helper'
+                            ? `No planned value: ${result.reason || 'Current settings skip this value.'}${ruleText}`
+                            : `Will not paste: ${result.reason || 'Current settings skip this value.'}${ruleText}`
                         : `Cannot paste: ${result.reason || 'Invalid score.'}${ruleText}`
             }
 
@@ -1188,6 +1354,7 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
             }
             if (result.status === 'error') {
                 summary.errorValues += 1
+                rowState.hasPreviewError = true
                 rowState.rubrics[rubricId] = {
                     ...pasteState,
                     status: 'error',
@@ -1195,6 +1362,8 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
                 }
                 return
             }
+
+            rowState.pasteTargetCount += 1
 
             let intendedNormalized = normalizeSynergyPreviewCompareValue(result.value)
             let comparedCount = 0
@@ -1229,13 +1398,28 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
                 rowState.rubrics[rubricId] = {
                     ...pasteState,
                     status: 'none',
-                    title: `Current Synergy values for ${targetSummary} are not visible for comparison.${ruleText}`
+                    title: targets.length === 0
+                        ? `No existing Synergy target is available for comparison.${ruleText}`
+                        : `Current Synergy values for ${targetSummary} are not visible for comparison.${ruleText}`
                 }
                 return
             }
 
             rowState.rowCompared += comparedCount
             rowState.rowMatched += matchedCount
+            if (comparedCount === targets.length) {
+                rowState.fullyComparedPasteTargetCount += 1
+            }
+
+            if (requireCompleteComparison && comparedCount < targets.length) {
+                summary.partialRubricCells += 1
+                rowState.rubrics[rubricId] = {
+                    ...pasteState,
+                    status: 'partial',
+                    title: `Only some current Synergy values for ${targetSummary} were available for comparison.${ruleText}`
+                }
+                return
+            }
 
             if (matchedCount === comparedCount) {
                 summary.matchedRubricCells += 1
@@ -1267,7 +1451,16 @@ function buildScoreTableCompareState(submissions, mappedTargets, previewCellsByS
 
     Object.keys(byStudentId).forEach((synergyId) => {
         let rowState = byStudentId[synergyId]
-        rowState.rowUnchanged = rowState.rowCompared > 0 && rowState.rowMatched === rowState.rowCompared
+        let hasCompleteCoverage = (
+            rowState.pasteTargetCount > 0 &&
+            rowState.fullyComparedPasteTargetCount === rowState.pasteTargetCount &&
+            !rowState.hasPreviewError
+        )
+        rowState.rowUnchanged = (
+            rowState.rowCompared > 0 &&
+            rowState.rowMatched === rowState.rowCompared &&
+            (!requireCompleteComparison || hasCompleteCoverage)
+        )
         if (rowState.rowCompared > 0) {
             summary.comparedRows += 1
         }
@@ -1302,17 +1495,19 @@ function getScoreTableRubricCompareState(submission, rubricId) {
 }
 
 function getScoreTableSynergyScorePreview(submission) {
-    let mappedTargets = Array.isArray(scoreTableState.mappedTargets) ? scoreTableState.mappedTargets : []
-    if (mappedTargets.length === 0) {
+    let displayTargets = Array.isArray(scoreTableState.displayTargets) ? scoreTableState.displayTargets : []
+    if (displayTargets.length === 0) {
         return {
             text: 'Not mapped',
-            title: 'No mapped Synergy target will receive a score from this assignment.',
+            title: scoreTableState.contextMode === 'helper'
+                ? 'This Canvas assignment has no rubric targets to convert.'
+                : 'No mapped Synergy target will receive a score from this assignment.',
             status: 'skip'
         }
     }
 
     let rowState = getScoreTableRowCompareState(submission)
-    let entries = mappedTargets.map((target) => {
+    let entries = displayTargets.map((target) => {
         let label = normalizeHeaderText(
             target && (target.synergy_alt || target.rubric_label)
                 ? (target.synergy_alt || target.rubric_label)
@@ -1379,16 +1574,23 @@ function renderScoreTableModalMeta() {
     }
 
     let subtitle = String(scoreTableState.subtitleBase || '')
-    let mappedTargets = Array.isArray(scoreTableState.mappedTargets) ? scoreTableState.mappedTargets : []
+    let displayTargets = Array.isArray(scoreTableState.displayTargets) ? scoreTableState.displayTargets : []
     let previewStatus = String(scoreTableState.previewStatus || 'idle')
     let previewSummary = scoreTableState.previewSummary || getEmptyScoreTablePreviewSummary()
-    let scoreColumnNote = '<b>Synergy Score</b> shows the exact value Paste All will write after applying score conversion and missing-score settings. '
+    let helperMode = scoreTableState.contextMode === 'helper'
+    let comparisonMessage = String(scoreTableState.comparisonMessage || '').trim()
+    let comparisonMessageHtml = comparisonMessage ? `${escapeHtmlText(comparisonMessage)} ` : ''
+    let scoreColumnNote = helperMode
+        ? '<b>Synergy Score</b> shows the value current conversion and missing-score settings would produce if each Canvas target were mapped. '
+        : '<b>Synergy Score</b> shows the exact value Paste All will write after applying score conversion and missing-score settings. '
     let pointsColumnNote = '<b>Points*</b> show the Canvas entered score and are not pasted by the extension.'
 
-    if (mappedTargets.length === 0) {
+    if (displayTargets.length === 0) {
         subtitleEl.text(subtitle)
         noteEl.html(
-            'Map at least one ALT row on this tile to preview which current Synergy values already match. ' +
+            (helperMode
+                ? 'This Canvas assignment has no rubric targets to convert. '
+                : 'Map at least one ALT row on this tile to preview which current Synergy values already match. ') +
             scoreColumnNote + pointsColumnNote
         )
         return
@@ -1397,7 +1599,9 @@ function renderScoreTableModalMeta() {
     if (previewStatus === 'loading') {
         subtitleEl.text(`${subtitle} • checking current Synergy values`)
         noteEl.html(
-            'Checking current Synergy values for this tile&apos;s mapped targets. ' +
+            (helperMode
+                ? 'Checking for an exact existing Synergy assignment and comparable ALT columns. '
+                : 'Checking current Synergy values for this tile&apos;s mapped targets. ') +
             scoreColumnNote + pointsColumnNote
         )
         return
@@ -1417,13 +1621,26 @@ function renderScoreTableModalMeta() {
         subtitleEl.text(`${subtitle}${comparedText}`)
         if (hasComparedRows) {
             noteEl.html(
-                'Faded rows/cells already match current Synergy values for this tile&apos;s mapped targets. ' +
+                comparisonMessageHtml +
+                (helperMode
+                    ? 'Faded rows/cells already match current Synergy values; unmatched Canvas targets remain neutral. '
+                    : 'Faded rows/cells already match current Synergy values for this tile&apos;s mapped targets. ') +
                 scoreColumnNote + pointsColumnNote
             )
             return
         }
         noteEl.html(
-            'Mapped targets are present, but no visible current Synergy values could be compared in this view. ' +
+            comparisonMessageHtml +
+            'Targets are present, but no visible current Synergy values could be compared in this view. ' +
+            scoreColumnNote + pointsColumnNote
+        )
+        return
+    }
+
+    if (previewStatus === 'not_applicable') {
+        subtitleEl.text(`${subtitle} • no live comparison`)
+        noteEl.html(
+            (comparisonMessageHtml || 'No comparable existing Synergy targets were found. ') +
             scoreColumnNote + pointsColumnNote
         )
         return
@@ -1432,6 +1649,7 @@ function renderScoreTableModalMeta() {
     if (previewStatus === 'unavailable') {
         subtitleEl.text(`${subtitle} • live compare unavailable`)
         noteEl.html(
+            (helperMode ? comparisonMessageHtml : '') +
             `${escapeHtmlText(String(scoreTableState.previewError || 'Could not read current Synergy values.'))} ` +
             scoreColumnNote + pointsColumnNote
         )
@@ -1442,9 +1660,11 @@ function renderScoreTableModalMeta() {
     noteEl.html(scoreColumnNote + pointsColumnNote)
 }
 
-function getScoreTableCurrentSectionSubmissions(submissions) {
+function getScoreTableCurrentSectionSubmissions(submissions, studentIds = null) {
     let list = Array.isArray(submissions) ? submissions : []
-    let visibleIdSet = getSynergyStudentIdSet(mapperState.synergyStudentIds)
+    let visibleIdSet = getSynergyStudentIdSet(
+        Array.isArray(studentIds) ? studentIds : mapperState.synergyStudentIds
+    )
     if (visibleIdSet.size === 0) {
         return list.slice()
     }
@@ -1728,7 +1948,7 @@ function buildScoreTableHeaderCellHtml(label, sortKey, title = '') {
     let ariaSort = active ? (scoreTableState.sortDirection === 'desc' ? 'descending' : 'ascending') : 'none'
     let buttonTitle = title ? ` title="${escapeHtmlText(title)}"` : ''
     return (
-        `<th aria-sort="${ariaSort}">` +
+        `<th scope="col" aria-sort="${ariaSort}">` +
         `<button type="button" class="bsd-score-table-sort${active ? ' bsd-score-table-sort-active' : ''}" data-sort-key="${escapeHtmlText(sortKey)}"${buttonTitle}>` +
         `<span class="bsd-score-table-sort-label">${escapeHtmlText(label)}</span>` +
         `<span class="bsd-score-table-sort-indicator" aria-hidden="true">${getScoreTableSortIndicator(sortKey)}</span>` +
@@ -1829,7 +2049,7 @@ function renderScoreTableModalTable() {
 
     rubrics.forEach((rubric) => {
         let label = String(rubric && rubric.alt_code ? rubric.alt_code : rubric && rubric.id ? rubric.id : '')
-        let mappedRuleLabels = scoreTableState.mappedTargets
+        let mappedRuleLabels = scoreTableState.displayTargets
             .filter((target) => String(target.rubric_id) === String(rubric && rubric.id ? rubric.id : ''))
             .map((target) => `${target.rule_label} (${target.conversion_type})`)
             .filter((value, index, list) => value && list.indexOf(value) === index)
@@ -1846,7 +2066,9 @@ function renderScoreTableModalTable() {
     headerHtml += buildScoreTableHeaderCellHtml(
         'Synergy Score',
         'synergy_score',
-        'Exact values Paste All will write to mapped Synergy targets after applying score conversion and missing-score settings'
+        scoreTableState.contextMode === 'helper'
+            ? 'Planned values current score conversion and missing-score settings would produce if these Canvas targets were mapped'
+            : 'Exact values Paste All will write to mapped Synergy targets after applying score conversion and missing-score settings'
     )
 
     headerHtml += buildScoreTableHeaderCellHtml('Missing', 'missing')
@@ -1936,11 +2158,16 @@ function closeScoreTableModal() {
         return
     }
 
+    let returnFocusEl = scoreTableState.returnFocusEl
+    scoreTableState.contextMode = 'mapper'
     scoreTableState.assignmentId = ''
     scoreTableState.sourceSubmissionCount = 0
     scoreTableState.submissions = []
     scoreTableState.rubrics = []
-    scoreTableState.mappedTargets = []
+    scoreTableState.displayTargets = []
+    scoreTableState.comparisonTargets = []
+    scoreTableState.comparisonMode = 'none'
+    scoreTableState.comparisonMessage = ''
     scoreTableState.compareByStudentId = {}
     scoreTableState.previewStatus = 'idle'
     scoreTableState.previewSummary = null
@@ -1950,7 +2177,14 @@ function closeScoreTableModal() {
     scoreTableState.sortKey = 'synergy_order'
     scoreTableState.sortDirection = 'asc'
     scoreTableState.previewRequestId += 1
+    scoreTableState.returnFocusEl = null
     modal.addClass('bsd-hidden').attr('aria-hidden', 'true')
+
+    window.setTimeout(() => {
+        if (returnFocusEl && returnFocusEl.isConnected && typeof returnFocusEl.focus === 'function') {
+            returnFocusEl.focus()
+        }
+    }, 0)
 }
 
 function addScoreTableSyntheticSubmissions(syntheticSubmissions) {
@@ -1968,8 +2202,11 @@ function addScoreTableSyntheticSubmissions(syntheticSubmissions) {
     })
 }
 
-function invalidateOpenScoreTablePreview(reason) {
-    if ($('#bsd-score-table-modal').hasClass('bsd-hidden') || scoreTableState.mappedTargets.length === 0) {
+function invalidateOpenScoreTablePreview(reason, mapperOnly = false) {
+    if ($('#bsd-score-table-modal').hasClass('bsd-hidden') || scoreTableState.displayTargets.length === 0) {
+        return
+    }
+    if (mapperOnly && scoreTableState.contextMode !== 'mapper') {
         return
     }
     scoreTableState.previewRequestId += 1
@@ -1981,7 +2218,18 @@ function invalidateOpenScoreTablePreview(reason) {
     renderScoreTableModalTable()
 }
 
-async function openScoreTableModalForAssignment(assignmentId, card = null) {
+async function openScoreTableModal({
+    assignmentId,
+    contextMode = 'mapper',
+    displayTargets = [],
+    comparisonTargets = [],
+    comparisonMode = 'none',
+    comparisonMessage = '',
+    comparisonError = '',
+    studentIds = null,
+    resolvedTab = null,
+    returnFocusEl = null
+}) {
     let safeAssignmentId = String(assignmentId || '')
     if (!safeAssignmentId) {
         setMapperStatus('Choose a Canvas assignment before opening the score table.', true)
@@ -1990,18 +2238,27 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
 
     let assignment = getAssignmentById(mapperState.assignments, safeAssignmentId)
     if (!assignment) {
-        setMapperStatus('Canvas assignment details were not found for this tile.', true)
+        setMapperStatus('Canvas assignment details were not found.', true)
         return
     }
 
-    let visibleSynergyIdCount = getSynergyStudentIdSet(mapperState.synergyStudentIds).size
+    let visibleStudentIds = Array.isArray(studentIds)
+        ? studentIds.map((id) => normalizeSynergyId(id)).filter(Boolean)
+        : Array.isArray(mapperState.synergyStudentIds)
+            ? mapperState.synergyStudentIds.slice()
+            : []
+    let visibleSynergyIdCount = getSynergyStudentIdSet(visibleStudentIds).size
     let hasSectionContext = visibleSynergyIdCount > 0
     let sourceSubmissions = getScoreTableRawSubmissionsForAssignment(safeAssignmentId)
-    let submissions = getScoreTableCurrentSectionSubmissions(sourceSubmissions)
+    let submissions = getScoreTableCurrentSectionSubmissions(sourceSubmissions, visibleStudentIds)
     let rubrics = getRubrics(assignment)
-    let mappedTargets = getScoreTableMappedTargetsForCard(card, assignment)
+    let safeDisplayTargets = Array.isArray(displayTargets) ? displayTargets.filter(Boolean) : []
+    let safeComparisonTargets = Array.isArray(comparisonTargets)
+        ? comparisonTargets.filter((target) => String(target && target.col_index ? target.col_index : '').trim())
+        : []
     let titleEl = $('#bsd-score-table-title')
     let subtitleEl = $('#bsd-score-table-subtitle')
+    let captionEl = $('#bsd-score-table-caption')
     let searchEl = $('#bsd-score-table-search')
     let modal = $('#bsd-score-table-modal')
 
@@ -2014,7 +2271,9 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
         return
     }
 
-    titleEl.text(`Canvas Score Table: ${String(assignment.name || safeAssignmentId)}`)
+    let assignmentName = String(assignment.name || safeAssignmentId)
+    titleEl.text(`Canvas Score Table: ${assignmentName}`)
+    captionEl.text(`Canvas score review for ${assignmentName}`)
 
     let missingCount = submissions.filter((submission) => Boolean(submission && submission.missing)).length
     let lateCount = submissions.filter((submission) => Boolean(submission && submission.late)).length
@@ -2030,32 +2289,47 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
         `${rubrics.length} target${rubrics.length === 1 ? '' : 's'} • ` +
         `${missingCount} missing • ${lateCount} late • ${excusedCount} excused`
 
+    scoreTableState.contextMode = contextMode === 'helper' ? 'helper' : 'mapper'
     scoreTableState.assignmentId = safeAssignmentId
     scoreTableState.sourceSubmissionCount = sourceSubmissions.length
     scoreTableState.submissions = submissions
     scoreTableState.rubrics = rubrics
-    scoreTableState.mappedTargets = mappedTargets
+    scoreTableState.displayTargets = safeDisplayTargets
+    scoreTableState.comparisonTargets = safeComparisonTargets
+    scoreTableState.comparisonMode = String(comparisonMode || 'none')
+    scoreTableState.comparisonMessage = String(comparisonMessage || '')
     scoreTableState.compareByStudentId = {}
-    scoreTableState.previewStatus = mappedTargets.length > 0 ? 'loading' : 'idle'
+    scoreTableState.previewStatus = safeComparisonTargets.length > 0
+        ? 'loading'
+        : scoreTableState.contextMode === 'helper' && comparisonMode !== 'unavailable'
+            ? 'not_applicable'
+            : comparisonMode === 'unavailable'
+                ? 'unavailable'
+                : 'idle'
     scoreTableState.previewSummary = getEmptyScoreTablePreviewSummary()
-    scoreTableState.previewError = ''
+    scoreTableState.previewError = String(comparisonError || '')
     scoreTableState.subtitleBase = subtitleBase
-    scoreTableState.synergyOrderMap = getCurrentSynergyStudentOrderMap()
+    scoreTableState.synergyOrderMap = getCurrentSynergyStudentOrderMap(visibleStudentIds)
     scoreTableState.sortKey = 'synergy_order'
     scoreTableState.sortDirection = 'asc'
     scoreTableState.previewRequestId += 1
     scoreTableState.settingsFingerprint = mapperState.settingsFingerprint
+    scoreTableState.returnFocusEl = returnFocusEl || document.activeElement
     let previewRequestId = scoreTableState.previewRequestId
     let conversionPreview = null
 
-    if (mappedTargets.length > 0 && mapperState.settingsSnapshot) {
+    if (safeDisplayTargets.length > 0 && mapperState.settingsSnapshot) {
         try {
-            conversionPreview = buildScoreTableCompareState(
-                submissions,
-                mappedTargets,
-                {},
-                mapperState.settingsSnapshot
-            )
+            conversionPreview = buildScoreTableCompareState({
+                submissions: submissions,
+                displayTargets: safeDisplayTargets,
+                comparisonTargets: safeComparisonTargets,
+                previewCellsByStudentId: {},
+                settingsSnapshot: mapperState.settingsSnapshot,
+                visibleStudentIds: visibleStudentIds,
+                requireCompleteComparison: scoreTableState.contextMode === 'helper',
+                contextMode: scoreTableState.contextMode
+            })
             scoreTableState.compareByStudentId = conversionPreview.byStudentId
             scoreTableState.previewSummary = conversionPreview.summary
             addScoreTableSyntheticSubmissions(conversionPreview.syntheticSubmissions)
@@ -2063,7 +2337,7 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
             scoreTableState.previewStatus = 'unavailable'
             scoreTableState.previewError = e && e.message ? e.message : String(e)
         }
-    } else if (mappedTargets.length > 0) {
+    } else if (safeDisplayTargets.length > 0) {
         scoreTableState.previewStatus = 'unavailable'
         scoreTableState.previewError = `Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`
     }
@@ -2072,16 +2346,23 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
     modal.removeClass('bsd-hidden').attr('aria-hidden', 'false')
     renderScoreTableModalTable()
 
-    if (mappedTargets.length > 0 && mapperState.settingsSnapshot) {
+    window.setTimeout(() => {
+        let input = searchEl.get(0)
+        if (input && typeof input.focus === 'function') {
+            input.focus()
+        }
+    }, 0)
+
+    if (safeComparisonTargets.length > 0 && mapperState.settingsSnapshot) {
         try {
-            let tab = await resolveSynergyTab()
+            let tab = resolvedTab || await resolveSynergyTab()
             if (!tab) {
                 throw new Error('Open the Synergy gradebook to preview overwrite differences.')
             }
 
             let preview = await requestSynergyScoreTablePreview(
                 tab.id,
-                mappedTargets.map((target) => String(target.col_index || ''))
+                safeComparisonTargets.map((target) => String(target.col_index || ''))
             )
 
             if (
@@ -2095,12 +2376,16 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
             if (!mapperState.settingsSnapshot) {
                 throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`)
             }
-            let compareState = buildScoreTableCompareState(
-                submissions,
-                mappedTargets,
-                previewCellsByStudentId,
-                mapperState.settingsSnapshot
-            )
+            let compareState = buildScoreTableCompareState({
+                submissions: submissions,
+                displayTargets: safeDisplayTargets,
+                comparisonTargets: safeComparisonTargets,
+                previewCellsByStudentId: previewCellsByStudentId,
+                settingsSnapshot: mapperState.settingsSnapshot,
+                visibleStudentIds: visibleStudentIds,
+                requireCompleteComparison: scoreTableState.contextMode === 'helper',
+                contextMode: scoreTableState.contextMode
+            })
             scoreTableState.compareByStudentId = compareState.byStudentId
             scoreTableState.previewSummary = compareState.summary
             addScoreTableSyntheticSubmissions(compareState.syntheticSubmissions)
@@ -2122,13 +2407,69 @@ async function openScoreTableModalForAssignment(assignmentId, card = null) {
 
         renderScoreTableModalTable()
     }
+}
 
-    window.setTimeout(() => {
-        let input = searchEl.get(0)
-        if (input && typeof input.focus === 'function') {
-            input.focus()
+async function openScoreTableModalForAssignment(assignmentId, card = null) {
+    let assignment = getAssignmentById(mapperState.assignments, assignmentId)
+    let mappedTargets = getScoreTableMappedTargetsForCard(card, assignment)
+    await openScoreTableModal({
+        assignmentId: assignmentId,
+        contextMode: 'mapper',
+        displayTargets: mappedTargets,
+        comparisonTargets: mappedTargets,
+        comparisonMode: mappedTargets.length > 0 ? 'matched' : 'none',
+        studentIds: mapperState.synergyStudentIds,
+        returnFocusEl: document.activeElement
+    })
+}
+
+async function openScoreTableModalForAssignmentHelper(assignmentId, returnFocusEl = null) {
+    let safeAssignmentId = String(assignmentId || '')
+    let assignment = getAssignmentById(mapperState.assignments, safeAssignmentId)
+    if (!assignment) {
+        setMapperStatus('Choose a Canvas assignment in Assignment Helper before opening the score table.', true)
+        return
+    }
+
+    let displayTargets = getScoreTableDisplayTargetsForHelper(assignment)
+    let studentIds = Array.isArray(mapperState.synergyStudentIds) ? mapperState.synergyStudentIds.slice() : []
+    let comparison = {
+        mode: 'unavailable',
+        message: 'Current Synergy assignment information could not be checked. Planned values are shown without changed/unchanged highlighting.',
+        targets: []
+    }
+    let comparisonError = ''
+    let tab = null
+
+    try {
+        tab = await resolveSynergyTab()
+        if (!tab) {
+            throw new Error('Open the Synergy gradebook to compare current values.')
         }
-    }, 0)
+        let context = await requestSynergyMapperContext(tab.id)
+        studentIds = Array.isArray(context.studentIds)
+            ? context.studentIds.map((id) => normalizeSynergyId(id)).filter(Boolean)
+            : studentIds
+        comparison = getAssignmentHelperSynergyComparison(
+            assignment,
+            Array.isArray(context.columns) ? context.columns : []
+        )
+    } catch (e) {
+        comparisonError = e && e.message ? e.message : String(e)
+    }
+
+    await openScoreTableModal({
+        assignmentId: safeAssignmentId,
+        contextMode: 'helper',
+        displayTargets: displayTargets,
+        comparisonTargets: comparison.targets,
+        comparisonMode: comparison.mode,
+        comparisonMessage: comparison.message,
+        comparisonError: comparisonError,
+        studentIds: studentIds,
+        resolvedTab: tab,
+        returnFocusEl: returnFocusEl || document.activeElement
+    })
 }
 
 function updateCardScoreTableButtonState(card) {
@@ -2249,11 +2590,6 @@ function ensurePlainObject(value) {
     return value
 }
 
-function isQuotaExceededError(error) {
-    let message = String(error && error.message ? error.message : error || '')
-    return message.toLowerCase().includes('quota')
-}
-
 function normalizeRubricAssessmentForCache(rawAssessment) {
     if (!rawAssessment || typeof rawAssessment !== 'object') {
         return null
@@ -2291,12 +2627,10 @@ function compactSubmissionForCache(submission) {
         attempt: row.attempt == null ? null : row.attempt,
         submitted_at: row.submitted_at ? String(row.submitted_at) : '',
         graded_at: row.graded_at ? String(row.graded_at) : '',
-        posted_at: row.posted_at ? String(row.posted_at) : '',
         entered_score: row.entered_score == null ? null : row.entered_score,
         excused: Boolean(row.excused),
         late: Boolean(row.late),
-        missing: Boolean(row.missing),
-        grading_per: row.grading_per == null ? null : row.grading_per
+        missing: Boolean(row.missing)
     }
 
     let rubric = normalizeRubricAssessmentForCache(row.rubric_assessment)
@@ -2386,13 +2720,6 @@ function needsSubmissionMetadataRefresh(submissions) {
     })
 }
 
-function getFirstSubmissionsForAssignments(assignments, submissionsByAssignment) {
-    let list = Array.isArray(assignments) ? assignments : []
-    let byAssignment = ensurePlainObject(submissionsByAssignment)
-    let firstAssignmentId = list.length > 0 ? String(list[0].id || '') : ''
-    return firstAssignmentId ? (Array.isArray(byAssignment[firstAssignmentId]) ? byAssignment[firstAssignmentId] : []) : []
-}
-
 function getCourseAssignmentsFromCache(courseId) {
     let safeCourseId = String(courseId || '')
     if (!safeCourseId) {
@@ -2456,65 +2783,21 @@ async function persistCanvasCourseCaches(courseId, assignments, submissionsByAss
     setActiveCourseDataFromCache(mapperState.selectedCanvasCourseId || safeCourseId)
 
     let activeCourseId = String(mapperState.selectedCanvasCourseId || safeCourseId || '')
-    let activeAssignments = getCourseAssignmentsFromCache(activeCourseId)
-    let activeSubmissionsByAssignment = getCourseSubmissionsByAssignmentFromCache(activeCourseId, activeAssignments)
-    let firstSubmissions = getFirstSubmissionsForAssignments(activeAssignments, activeSubmissionsByAssignment)
-    let payload = {
-        [canvasAssignmentsByCourseStorageKey]: mapperState.canvasAssignmentsByCourse,
-        [submissionsByAssignmentByCourseStorageKey]: mapperState.submissionsByAssignmentByCourse,
-        [canvasSubmissionSyncByCourseStorageKey]: mapperState.canvasSubmissionSyncByCourse,
-        assignments: activeAssignments,
-        submissionsByAssignment: activeSubmissionsByAssignment,
-        submissions: firstSubmissions,
-        canvasCourseId: activeCourseId,
+    let result = await BsdPrivateData.saveCourse({
+        courseId: safeCourseId,
+        assignments: safeAssignments,
+        submissionsByAssignment: safeSubmissions,
+        submissionSyncByAssignment: safeSyncMap,
+        selectedCanvasCourseId: activeCourseId,
         canvasBaseUrl: String(baseUrl || mapperState.canvasBaseUrl || '')
-    }
-
-    try {
-        await chrome.storage.local.set(payload)
-        return
-    } catch (e) {
-        if (!isQuotaExceededError(e)) {
-            throw e
-        }
-    }
-
-    // Quota fallback: keep cache only for the active course and retry.
-    canvasCacheTrimmedForQuota = true
-    let keepCourseId = activeCourseId
-    let keepAssignments = getCourseAssignmentsFromCache(keepCourseId)
-    let keepSubmissions = getCourseSubmissionsByAssignmentFromCache(keepCourseId, keepAssignments)
-    let keepSyncMap = getCourseSubmissionSyncMapFromCache(keepCourseId, keepAssignments)
-
-    mapperState.canvasAssignmentsByCourse = keepCourseId ? { [keepCourseId]: keepAssignments } : {}
-    mapperState.submissionsByAssignmentByCourse = keepCourseId ? { [keepCourseId]: keepSubmissions } : {}
-    mapperState.canvasSubmissionSyncByCourse = keepCourseId ? { [keepCourseId]: keepSyncMap } : {}
-    setActiveCourseDataFromCache(keepCourseId)
-
-    let retryPayload = {
-        [canvasAssignmentsByCourseStorageKey]: mapperState.canvasAssignmentsByCourse,
-        [submissionsByAssignmentByCourseStorageKey]: mapperState.submissionsByAssignmentByCourse,
-        [canvasSubmissionSyncByCourseStorageKey]: mapperState.canvasSubmissionSyncByCourse,
-        assignments: mapperState.assignments,
-        submissionsByAssignment: mapperState.submissionsByAssignment,
-        submissions: getFirstSubmissionsForAssignments(mapperState.assignments, mapperState.submissionsByAssignment),
-        canvasCourseId: keepCourseId,
-        canvasBaseUrl: String(baseUrl || mapperState.canvasBaseUrl || '')
-    }
-    await chrome.storage.local.set(retryPayload)
+    }, getPrivateDataWriteGeneration())
+    canvasCacheTrimmedForQuota = Boolean(result && result.memoryOnly)
+    return result
 }
 
 async function loadMapperStateFromStorage() {
     let local = await chrome.storage.local.get([
-        'assignments',
-        'submissionsByAssignment',
-        'submissions',
-        'canvasBaseUrl',
-        'canvasCourseId',
         synergyCanvasMatchStorageKey,
-        canvasAssignmentsByCourseStorageKey,
-        submissionsByAssignmentByCourseStorageKey,
-        canvasSubmissionSyncByCourseStorageKey,
         mapperSortMethodStorageKey,
         mapperMappingsByPairStorageKey,
         manualAlignmentsByPairStorageKey,
@@ -2526,6 +2809,7 @@ async function loadMapperStateFromStorage() {
         'missingPref',
         BsdScoreConversion.STORAGE_KEY
     ])
+    let privateSnapshot = await BsdPrivateData.loadSnapshot()
 
     let settingsResult = BsdScoreConversion.createSettingsSnapshot(sync, {
         configPresent: Object.prototype.hasOwnProperty.call(sync, BsdScoreConversion.STORAGE_KEY)
@@ -2545,57 +2829,29 @@ async function loadMapperStateFromStorage() {
     mapperState.mappingsByPair = ensurePlainObject(local[mapperMappingsByPairStorageKey])
     mapperState.manualAlignmentsByPair = ensurePlainObject(local[manualAlignmentsByPairStorageKey])
     mapperState.pasteAllExclusionsByPair = ensurePlainObject(local[pasteAllExclusionsByPairStorageKey])
-    mapperState.canvasBaseUrl = String(local.canvasBaseUrl || '')
-    mapperState.selectedCanvasCourseId = String(local.canvasCourseId || '')
+    mapperState.privacyGeneration = Number(privateSnapshot.generation || 0)
+    mapperState.canvasBaseUrl = String(privateSnapshot.canvasBaseUrl || '')
+    mapperState.selectedCanvasCourseId = String(privateSnapshot.selectedCanvasCourseId || '')
     mapperState.canvasIncludeConcludedCourses = false
-    mapperState.canvasAssignmentsByCourse = ensurePlainObject(local[canvasAssignmentsByCourseStorageKey])
-    mapperState.submissionsByAssignmentByCourse = ensurePlainObject(local[submissionsByAssignmentByCourseStorageKey])
-    mapperState.canvasSubmissionSyncByCourse = ensurePlainObject(local[canvasSubmissionSyncByCourseStorageKey])
+    mapperState.canvasCourses = (Array.isArray(privateSnapshot.canvasCourses)
+        ? privateSnapshot.canvasCourses
+        : [])
+        .filter((course) => course && course.id && (course.name || course.course_code))
+        .map((course) => ({
+            id: String(course.id),
+            name: String(course.name || course.course_code).trim(),
+            term_name: String(course.term_name || '').trim()
+        }))
+    mapperState.canvasAssignmentsByCourse = ensurePlainObject(privateSnapshot.canvasAssignmentsByCourse)
+    mapperState.submissionsByAssignmentByCourse = ensurePlainObject(privateSnapshot.submissionsByAssignmentByCourse)
+    mapperState.canvasSubmissionSyncByCourse = ensurePlainObject(privateSnapshot.canvasSubmissionSyncByCourse)
     mapperState.synergyCanvasCourseMatches =
         local[synergyCanvasMatchStorageKey] && typeof local[synergyCanvasMatchStorageKey] === 'object'
             ? local[synergyCanvasMatchStorageKey]
             : {}
 
-    let legacyAssignments = Array.isArray(local.assignments) ? local.assignments : []
-    let legacySubmissionsByAssignment = ensurePlainObject(local.submissionsByAssignment)
-    if (Object.keys(legacySubmissionsByAssignment).length === 0 && Array.isArray(local.submissions) && local.submissions.length > 0) {
-        let fallbackAssignId = String(local.submissions[0].assign_id || '')
-        if (fallbackAssignId) {
-            legacySubmissionsByAssignment[fallbackAssignId] = local.submissions
-        }
-    }
-
     let selectedCourseId = mapperState.selectedCanvasCourseId
-    if (selectedCourseId) {
-        if (!Array.isArray(mapperState.canvasAssignmentsByCourse[selectedCourseId]) && legacyAssignments.length > 0) {
-            mapperState.canvasAssignmentsByCourse[selectedCourseId] = legacyAssignments
-        }
-
-        let selectedAssignments = getCourseAssignmentsFromCache(selectedCourseId)
-        let existingCourseSubmissions = ensurePlainObject(mapperState.submissionsByAssignmentByCourse[selectedCourseId])
-        if (Object.keys(existingCourseSubmissions).length === 0 && Object.keys(legacySubmissionsByAssignment).length > 0) {
-            mapperState.submissionsByAssignmentByCourse[selectedCourseId] =
-                getNormalizedSubmissionsByAssignmentForAssignments(selectedAssignments, legacySubmissionsByAssignment)
-        } else {
-            mapperState.submissionsByAssignmentByCourse[selectedCourseId] =
-                getNormalizedSubmissionsByAssignmentForAssignments(selectedAssignments, existingCourseSubmissions)
-        }
-
-        let existingSyncMap = ensurePlainObject(mapperState.canvasSubmissionSyncByCourse[selectedCourseId])
-        if (Object.keys(existingSyncMap).length === 0) {
-            mapperState.canvasSubmissionSyncByCourse[selectedCourseId] = {}
-        } else {
-            mapperState.canvasSubmissionSyncByCourse[selectedCourseId] =
-                getNormalizedSubmissionSyncForAssignments(selectedAssignments, existingSyncMap)
-        }
-    }
-
     setActiveCourseDataFromCache(selectedCourseId)
-    if ((!selectedCourseId || mapperState.assignments.length === 0) && legacyAssignments.length > 0) {
-        mapperState.assignments = legacyAssignments
-        mapperState.submissionsByAssignment =
-            getNormalizedSubmissionsByAssignmentForAssignments(legacyAssignments, legacySubmissionsByAssignment)
-    }
 
     syncMappingsFromCurrentPair()
     updateMapperReadyUi()
@@ -2788,6 +3044,7 @@ function stopCanvasFetch() {
 
 function beginCanvasFetch(statusText = '', statusChannel = 'course') {
     canvasFetchController = new AbortController()
+    canvasFetchGeneration = mapperState.privacyGeneration
     setCanvasControlsDisabled(true)
     if (statusChannel === 'fetch') {
         clearCanvasFetchProgress()
@@ -2802,6 +3059,10 @@ function beginCanvasFetch(statusText = '', statusChannel = 'course') {
             setCanvasFetchStatus('')
         }
     }
+}
+
+function getPrivateDataWriteGeneration() {
+    return canvasFetchController ? canvasFetchGeneration : mapperState.privacyGeneration
 }
 
 function endCanvasFetch(statusText = '', isError = false, statusChannel = 'course') {
@@ -2820,8 +3081,8 @@ function endCanvasFetch(statusText = '', isError = false, statusChannel = 'cours
 }
 
 function normalizeCanvasBaseUrl(url) {
-    let match = String(url || '').match(/^https\:\/\/[^/]*instructure\.com/i)
-    return match ? match[0] : ''
+    let parsed = parseCanvasUrl(url)
+    return parsed ? parsed.origin : ''
 }
 
 async function resolveCanvasBaseUrlFromTabs() {
@@ -2850,35 +3111,40 @@ async function ensureCanvasBaseUrl(forceFromTabs = false) {
         throw new Error('No Canvas tab found. Open an authenticated Canvas tab and click "Load Courses".')
     }
     mapperState.canvasBaseUrl = resolved
-    await chrome.storage.local.set({ canvasBaseUrl: resolved })
+    await BsdPrivateData.saveCatalog({ canvasBaseUrl: resolved }, getPrivateDataWriteGeneration())
     return resolved
 }
 
 async function fetchCanvasJson(baseUrl, path) {
-    let url = `${baseUrl}${path}`
-    let response = await fetch(url, {
+    let normalizedBaseUrl = normalizeCanvasBaseUrl(baseUrl)
+    if (!normalizedBaseUrl) {
+        throw new Error('Canvas URL is not an approved HTTPS Instructure tenant.')
+    }
+    let requestUrl = new URL(String(path || ''), `${normalizedBaseUrl}/`)
+    if (!parseCanvasUrl(requestUrl.href) || requestUrl.origin !== normalizedBaseUrl) {
+        throw new Error('Canvas request URL is outside the selected tenant.')
+    }
+    let response = await fetch(requestUrl.href, {
         method: 'GET',
         credentials: 'include',
+        cache: 'no-store',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
         signal: canvasFetchController ? canvasFetchController.signal : undefined
     })
 
     if (!response.ok) {
-        let body = ''
-        try {
-            body = await response.text()
-        } catch (e) {
-            // ignore body parsing errors
-        }
-        let normalizedBody = String(body || '').toLowerCase()
-        if (
-            response.status === 401 ||
-            normalizedBody.includes('unauthenticated') ||
-            normalizedBody.includes('authorization required')
-        ) {
+        if (response.status === 401 || response.status === 403) {
             throw new Error('Canvas session expired or not authenticated. Open a logged-in Canvas tab, then try again.')
         }
-        let suffix = body ? ` ${String(body).slice(0, 140)}` : ''
-        throw new Error(`Canvas API ${response.status} for ${path}.${suffix}`.trim())
+        throw new Error(`Canvas request failed (HTTP ${Number(response.status) || 0}).`)
+    }
+
+    if (response.url) {
+        let responseUrl = parseCanvasUrl(response.url)
+        if (!responseUrl || responseUrl.origin !== normalizedBaseUrl) {
+            throw new Error('Canvas response came from an unexpected origin.')
+        }
     }
 
     return await response.json()
@@ -3024,6 +3290,7 @@ function updateCopyCanvasAssignmentHelperUi() {
 
     let expanded = Boolean(mapperState.assignmentHelperExpanded && hasAssignments)
     toggle.text(expanded ? 'Hide Assignment Helper' : 'Show Assignment Helper')
+    toggle.attr('aria-expanded', expanded ? 'true' : 'false')
     body.toggleClass('bsd-hidden', !expanded)
     helper.toggleClass('bsd-assignment-helper-open', expanded)
 }
@@ -3033,6 +3300,7 @@ function renderCopyCanvasAssignmentDetails() {
     let nameEl = $('#bsd-copy-canvas-assignment-name')
     let linkRowEl = $('#bsd-copy-canvas-assignment-link-row')
     let linkEl = $('#bsd-copy-canvas-assignment-link')
+    let showScoreTableButton = $('#bsd-copy-canvas-assignment-show-score-table')
     let copyNameButton = $('#bsd-copy-canvas-assignment-copy-name')
     let copyAssignDateButton = $('#bsd-copy-canvas-assignment-copy-assign-date')
     let copyDueDateButton = $('#bsd-copy-canvas-assignment-copy-due-date')
@@ -3045,6 +3313,7 @@ function renderCopyCanvasAssignmentDetails() {
         nameEl.length === 0 ||
         linkRowEl.length === 0 ||
         linkEl.length === 0 ||
+        showScoreTableButton.length === 0 ||
         copyNameButton.length === 0 ||
         copyAssignDateButton.length === 0 ||
         copyDueDateButton.length === 0 ||
@@ -3056,7 +3325,7 @@ function renderCopyCanvasAssignmentDetails() {
         return
     }
 
-    metaEl.empty()
+    metaEl.find('.bsd-copy-assignment-meta-item').remove()
     outcomesEl.empty()
 
     let assignmentId = String(mapperState.copiedCanvasAssignmentId || '')
@@ -3067,6 +3336,7 @@ function renderCopyCanvasAssignmentDetails() {
         nameEl.text('')
         linkEl.attr('href', '#').removeAttr('title')
         linkEl.addClass('bsd-hidden')
+        showScoreTableButton.prop('disabled', true)
         copyNameButton.prop('disabled', true)
         copyAssignDateButton.prop('disabled', true)
         copyDueDateButton.prop('disabled', true)
@@ -3079,6 +3349,7 @@ function renderCopyCanvasAssignmentDetails() {
 
     let submissionsByAssignment = getStoredSubmissionsByAssignmentForCourse(assignments)
     let submissions = Array.isArray(submissionsByAssignment[assignmentId]) ? submissionsByAssignment[assignmentId] : []
+    let sectionSubmissions = getScoreTableCurrentSectionSubmissions(submissions)
     let rubrics = getRubrics(assignment)
     let assignmentLabel = getCanvasAssignmentLinkLabel(assignment)
     let assignmentUrl = getCanvasAssignmentUrl(assignment)
@@ -3096,6 +3367,7 @@ function renderCopyCanvasAssignmentDetails() {
     }
     linkRowEl.toggleClass('bsd-hidden', !assignmentLabel && !assignmentUrl && !shortAssignDate && !shortDueDate)
     copyNameButton.prop('disabled', !assignmentLabel)
+    showScoreTableButton.prop('disabled', sectionSubmissions.length === 0)
     copyAssignDateButton.prop('disabled', !shortAssignDate)
     copyDueDateButton.prop('disabled', !shortDueDate)
     copyUrlButton.prop('disabled', !assignmentUrl)
@@ -3124,7 +3396,7 @@ function renderCopyCanvasAssignmentDetails() {
         let chip = $('<div class="bsd-copy-assignment-meta-item"></div>')
         chip.append($('<span class="bsd-copy-assignment-meta-label"></span>').text(`${item.label}:`))
         chip.append($('<span></span>').text(String(item.value || '-')))
-        metaEl.append(chip)
+        chip.insertBefore(showScoreTableButton)
     })
 
     if (rubrics.length === 0) {
@@ -3164,10 +3436,7 @@ function getMostRecentGradedAtFromSubmissions(submissions) {
     let latestMs = 0
     let latestRaw = ''
     submissions.forEach((submission) => {
-        let candidate =
-            (submission && submission.graded_at) ||
-            (submission && submission.full_object && submission.full_object.graded_at) ||
-            ''
+        let candidate = (submission && submission.graded_at) || ''
         if (!candidate) {
             return
         }
@@ -3576,19 +3845,24 @@ async function fetchCanvasAssignmentsForCourse(courseId, baseUrl) {
 
     let assignments = []
     allRows.forEach((item) => {
-        let rubric = Array.isArray(item.rubric) ? item.rubric : []
-        let usesRubric = Boolean(item.use_rubric_for_grading || rubric.length > 0)
+        let sourceRubric = Array.isArray(item.rubric) ? item.rubric : []
+        let usesRubric = Boolean(item.use_rubric_for_grading || sourceRubric.length > 0)
         let published = item.published !== false
         if (!usesRubric || !published) {
             return
         }
+
+        let rubric = sourceRubric.map((criterion) => ({
+            id: String(criterion && criterion.id ? criterion.id : ''),
+            description: String(criterion && criterion.description ? criterion.description : ''),
+            long_description: String(criterion && criterion.long_description ? criterion.long_description : '')
+        })).filter((criterion) => criterion.id)
 
         assignments.push({
             id: String(item.id),
             course_id: String(courseId),
             name: String(item.name || ''),
             html_url: String(item.html_url || ''),
-            use_rubric_for_grading: Boolean(item.use_rubric_for_grading),
             points_possible: item.points_possible,
             rubric: rubric,
             due_at: item.due_at,
@@ -3681,12 +3955,10 @@ async function fetchCanvasSubmissionsForAssignment(courseId, assignment, student
                 attempt: item && Object.prototype.hasOwnProperty.call(item, 'attempt') ? item.attempt : null,
                 submitted_at: item ? item.submitted_at : null,
                 graded_at: item ? item.graded_at : null,
-                posted_at: item ? item.posted_at : null,
                 entered_score: item && Object.prototype.hasOwnProperty.call(item, 'entered_score') ? item.entered_score : null,
                 excused: Boolean(item && item.excused),
                 late: Boolean(item && item.late),
-                missing: Boolean(item && item.missing),
-                grading_per: item ? item.grading_period_id : null
+                missing: Boolean(item && item.missing)
             }
 
             let rubricAssessment = normalizeRubricAssessmentForCache(item ? item.rubric_assessment : null)
@@ -3727,9 +3999,8 @@ async function loadCanvasCourses(forceFromTabs = false, options = {}) {
 
         let baseUrl = await ensureCanvasBaseUrl(forceFromTabs)
         let allCourses = await fetchCanvasCourses(baseUrl, includeConcluded)
-        let courses = allCourses
         let rosterMatchResult = null
-        let rosterFilterApplied = false
+        let rosterMatchAttempted = false
         let usedStoredMatch = false
         let synergyRosterSize = 0
 
@@ -3749,23 +4020,24 @@ async function loadCanvasCourses(forceFromTabs = false, options = {}) {
         }
 
         if (synergyStudentIds.length > 0 && !usedStoredMatch) {
-            rosterFilterApplied = true
+            rosterMatchAttempted = true
             rosterMatchResult = await filterCanvasCoursesBySynergyRoster(allCourses, baseUrl, synergyStudentIds)
-            courses = rosterMatchResult.courses
         } else if (synergyStudentIds.length > 0 && usedStoredMatch) {
             let storedExists = allCourses.some((course) => String(course.id) === storedCanvasCourseId)
             if (!storedExists) {
                 usedStoredMatch = false
-                rosterFilterApplied = true
+                rosterMatchAttempted = true
                 rosterMatchResult = await filterCanvasCoursesBySynergyRoster(allCourses, baseUrl, synergyStudentIds)
-                courses = rosterMatchResult.courses
             }
         }
 
-        mapperState.canvasCourses = courses
+        // Roster matching chooses the best default; it must not remove the
+        // other active courses from the picker.
+        mapperState.canvasCourses = allCourses
+        await BsdPrivateData.saveCatalog({ canvasCourses: allCourses }, getPrivateDataWriteGeneration())
 
         let selectedFromStoredMatch = ''
-        if (usedStoredMatch && storedCanvasCourseId && courses.some((course) => String(course.id) === storedCanvasCourseId)) {
+        if (usedStoredMatch && storedCanvasCourseId && allCourses.some((course) => String(course.id) === storedCanvasCourseId)) {
             selectedFromStoredMatch = storedCanvasCourseId
         }
         let bestMatchedCourseId = String(
@@ -3773,13 +4045,13 @@ async function loadCanvasCourses(forceFromTabs = false, options = {}) {
         )
         if (selectedFromStoredMatch) {
             mapperState.selectedCanvasCourseId = selectedFromStoredMatch
-        } else if (bestMatchedCourseId && courses.some((course) => String(course.id) === bestMatchedCourseId)) {
+        } else if (bestMatchedCourseId && allCourses.some((course) => String(course.id) === bestMatchedCourseId)) {
             mapperState.selectedCanvasCourseId = bestMatchedCourseId
         } else if (
             !mapperState.selectedCanvasCourseId ||
-            !courses.find((course) => String(course.id) === String(mapperState.selectedCanvasCourseId))
+            !allCourses.find((course) => String(course.id) === String(mapperState.selectedCanvasCourseId))
         ) {
-            mapperState.selectedCanvasCourseId = courses.length > 0 ? String(courses[0].id) : ''
+            mapperState.selectedCanvasCourseId = allCourses.length > 0 ? String(allCourses[0].id) : ''
         }
 
         if (String(mapperState.selectedCanvasCourseId || '') !== previousSelectedCourseId) {
@@ -3790,7 +4062,7 @@ async function loadCanvasCourses(forceFromTabs = false, options = {}) {
         if (mapperState.selectedCanvasCourseId) {
             await persistCanvasCourseMatchForCurrentSynergyCourse(
                 mapperState.selectedCanvasCourseId,
-                getCanvasCourseNameForId(mapperState.selectedCanvasCourseId, courses)
+                getCanvasCourseNameForId(mapperState.selectedCanvasCourseId, allCourses)
             )
             let summary = await loadCanvasAssignmentsForSelectedCourse({
                 courseId: mapperState.selectedCanvasCourseId,
@@ -3804,12 +4076,12 @@ async function loadCanvasCourses(forceFromTabs = false, options = {}) {
             if (usedStoredMatch && selectedFromStoredMatch) {
                 let storedCanvasName = storedMatch && storedMatch.canvasCourseName
                     ? storedMatch.canvasCourseName
-                    : getCanvasCourseNameForId(selectedFromStoredMatch, courses)
+                    : getCanvasCourseNameForId(selectedFromStoredMatch, allCourses)
                 let nameSuffix = storedCanvasName ? ` (${storedCanvasName})` : ''
                 filterText = ` Restored saved Canvas match for this Synergy class${nameSuffix}.`
-            } else if (rosterFilterApplied) {
+            } else if (rosterMatchAttempted) {
                 let selectedCourseId = String(mapperState.selectedCanvasCourseId || '')
-                let selectedCourseName = getCanvasCourseNameForId(selectedCourseId, courses)
+                let selectedCourseName = getCanvasCourseNameForId(selectedCourseId, allCourses)
                 let selectedMatchCount = Number(
                     rosterMatchResult &&
                     rosterMatchResult.matchCountsByCourseId &&
@@ -3821,31 +4093,23 @@ async function loadCanvasCourses(forceFromTabs = false, options = {}) {
                     ? Math.round((selectedMatchCount / synergyRosterSize) * 100)
                     : 0
 
-                if (selectedCourseName && synergyRosterSize > 0) {
-                    filterText = ` ${selectedCourseName} had ${selectedMatchCount}/${synergyRosterSize} students matched (${matchPercent}%).`
+                if (bestMatchedCourseId && selectedCourseName && synergyRosterSize > 0) {
+                    filterText = ` Selected ${selectedCourseName} from its ${selectedMatchCount}/${synergyRosterSize} student roster match (${matchPercent}%); showing all Canvas courses.`
                 } else {
-                    filterText = ` Matched ${courses.length}/${allCourses.length} course(s) to the current Synergy roster.`
+                    filterText = ' No Canvas course roster matched the current Synergy class; showing all Canvas courses.'
                 }
             } else if (allCourses.length > 0) {
                 filterText = ' Synergy roster matching unavailable; showing all Canvas courses.'
             }
-            endCanvasFetch(`Loaded ${courses.length} Canvas course(s)${scopeText}${assignmentText}${filterText}`, false, 'course')
+            endCanvasFetch(`Loaded ${allCourses.length} Canvas course(s)${scopeText}${assignmentText}${filterText}`, false, 'course')
         } else {
             mapperState.selectedCanvasCourseId = ''
-            await chrome.storage.local.set({
-                canvasCourseId: '',
-                assignments: [],
-                submissionsByAssignment: {},
-                submissions: []
-            })
+            await BsdPrivateData.saveCatalog({ selectedCanvasCourseId: '' }, getPrivateDataWriteGeneration())
             await loadMapperStateFromStorage()
             renderCanvasAssignmentSummary()
             updateMapperReadyUi()
 
             let noCoursesText = includeConcluded ? 'No active or archived Canvas courses found.' : 'No active Canvas courses found.'
-            if (allCourses.length > 0 && rosterFilterApplied) {
-                noCoursesText = 'No Canvas courses matched any students from the current Synergy class.'
-            }
             endCanvasFetch(noCoursesText, true, 'course')
         }
     } catch (e) {
@@ -3867,7 +4131,7 @@ async function loadCanvasAssignmentsForSelectedCourse(options = {}) {
     let throwOnError = options.throwOnError === true
 
     mapperState.selectedCanvasCourseId = selectedCourseId
-    await chrome.storage.local.set({ canvasCourseId: selectedCourseId })
+    await BsdPrivateData.saveCatalog({ selectedCanvasCourseId: selectedCourseId }, getPrivateDataWriteGeneration())
     $('#bsd-canvas-course-select').val(selectedCourseId)
     updateCanvasActionButtons()
 
@@ -3894,15 +4158,16 @@ async function loadCanvasAssignmentsForSelectedCourse(options = {}) {
         assignments = Array.isArray(assignments) ? assignments : []
         let submissionsByAssignment = getCourseSubmissionsByAssignmentFromCache(selectedCourseId, assignments)
         let submissionSyncMap = getCourseSubmissionSyncMapFromCache(selectedCourseId, assignments)
-        await persistCanvasCourseCaches(selectedCourseId, assignments, submissionsByAssignment, submissionSyncMap, baseUrl)
-
-        await loadMapperStateFromStorage()
+        let cacheResult = await persistCanvasCourseCaches(selectedCourseId, assignments, submissionsByAssignment, submissionSyncMap, baseUrl)
+        if (!cacheResult || cacheResult.stored !== false) {
+            await loadMapperStateFromStorage()
+        }
         renderCanvasAssignmentSummary()
         updateCanvasActionButtons()
 
         let loadedText = `Loaded ${assignments.length} assignment(s). Click "Fetch Canvas Scores" to pull submissions.`
         if (canvasCacheTrimmedForQuota) {
-            loadedText += ' Cache trimmed to current course due to storage limits.'
+            loadedText += ' This course is available only while this panel remains open because the private session cache is full.'
         }
         if (manageLoading) {
             endCanvasFetch(loadedText, false, 'course')
@@ -3952,7 +4217,7 @@ async function fetchAllCanvasDataForCourse(courseId, options = {}) {
     }
 
     mapperState.selectedCanvasCourseId = selectedCourseId
-    await chrome.storage.local.set({ canvasCourseId: selectedCourseId })
+    await BsdPrivateData.saveCatalog({ selectedCanvasCourseId: selectedCourseId }, getPrivateDataWriteGeneration())
     await persistCanvasCourseMatchForCurrentSynergyCourse(
         selectedCourseId,
         getCanvasCourseNameForId(selectedCourseId)
@@ -3980,8 +4245,10 @@ async function fetchAllCanvasDataForCourse(courseId, options = {}) {
 
         if (assignments.length === 0) {
             clearCanvasFetchProgress()
-            await persistCanvasCourseCaches(selectedCourseId, [], {}, {}, mapperState.canvasBaseUrl)
-            await loadMapperStateFromStorage()
+            let cacheResult = await persistCanvasCourseCaches(selectedCourseId, [], {}, {}, mapperState.canvasBaseUrl)
+            if (!cacheResult || cacheResult.stored !== false) {
+                await loadMapperStateFromStorage()
+            }
             renderCanvasAssignmentSummary()
             let emptyMessage = 'No rubric-enabled published assignments found in selected course.'
             if (manageLoading) {
@@ -4125,8 +4392,10 @@ async function fetchAllCanvasDataForCourse(courseId, options = {}) {
             }
         })
 
-        await persistCanvasCourseCaches(selectedCourseId, assignments, submissionsByAssignment, submissionSyncMap, baseUrl)
-        await loadMapperStateFromStorage()
+        let cacheResult = await persistCanvasCourseCaches(selectedCourseId, assignments, submissionsByAssignment, submissionSyncMap, baseUrl)
+        if (!cacheResult || cacheResult.stored !== false) {
+            await loadMapperStateFromStorage()
+        }
         renderCanvasAssignmentSummary()
 
         if (unmatchedCount > 0) {
@@ -4141,7 +4410,7 @@ async function fetchAllCanvasDataForCourse(courseId, options = {}) {
             doneMessage = `Fetched ${fetchedAssignmentsCount} updated assignment(s); reused cached submissions for ${reusedAssignmentsCount}.`
         }
         if (canvasCacheTrimmedForQuota) {
-            doneMessage += ' Cache trimmed to current course due to storage limits.'
+            doneMessage += ' Data is available only while this panel remains open because the private session cache is full.'
         }
         setCanvasFetchProgress(
             totalAssignmentsCount,
@@ -4187,13 +4456,11 @@ async function clearMapperDataForCourseChange(selectedCourseId) {
     mapperState.copiedCanvasAssignmentId = ''
     syncMappingsFromCurrentPair()
 
-    let firstSubmissions = getFirstSubmissionsForAssignments(mapperState.assignments, mapperState.submissionsByAssignment)
     suppressNextMappingsRefresh = true
+    await BsdPrivateData.saveCatalog({
+        selectedCanvasCourseId: safeCourseId
+    }, getPrivateDataWriteGeneration())
     await chrome.storage.local.set({
-        canvasCourseId: safeCourseId,
-        assignments: mapperState.assignments,
-        submissionsByAssignment: mapperState.submissionsByAssignment,
-        submissions: firstSubmissions,
         [mapperStorageKey]: normalizeMappingsArray(mapperState.mappings)
     })
 
@@ -4223,7 +4490,7 @@ async function onCanvasCourseSelectionChanged(forceAssignmentsRefresh = false) {
         }
     } else {
         mapperState.selectedCanvasCourseId = selectedCourseId
-        await chrome.storage.local.set({ canvasCourseId: selectedCourseId })
+        await BsdPrivateData.saveCatalog({ selectedCanvasCourseId: selectedCourseId }, getPrivateDataWriteGeneration())
     }
     await persistCanvasCourseMatchForCurrentSynergyCourse(
         selectedCourseId,
@@ -4257,9 +4524,8 @@ function stripHtmlToText(text) {
         return normalizeHeaderText(raw)
     }
 
-    let temp = document.createElement('div')
-    temp.innerHTML = raw
-    return normalizeHeaderText(temp.textContent || temp.innerText || '')
+    let parsed = new DOMParser().parseFromString(raw, 'text/html')
+    return normalizeHeaderText(parsed.body ? parsed.body.textContent || '' : '')
 }
 
 function truncateText(text, maxLength = 96) {
@@ -4752,10 +5018,10 @@ function reconcileStoredMappingToVisibleColumns(mapping, groupedColumns = null) 
     return normalized
 }
 
-function getSynergyColumnsByAssignment() {
-    let columns = getVisibleSynergyColumns()
+function getSynergyColumnsByAssignment(columns = null) {
+    let sourceColumns = Array.isArray(columns) ? columns : getVisibleSynergyColumns()
     let grouped = {}
-    columns.forEach((column) => {
+    sourceColumns.forEach((column) => {
         let assignmentLabel = normalizeHeaderText(column.assignment_label || '')
         if (!assignmentLabel) {
             return
@@ -5873,7 +6139,7 @@ function collectMappingsFromUi() {
 function persistMappingsToStorage(mappings, includePairStore = true) {
     let normalized = normalizeMappingsArray(mappings)
     if (JSON.stringify(mapperState.mappings) !== JSON.stringify(normalized)) {
-        invalidateOpenScoreTablePreview('Mappings changed. Close and reopen the score table to refresh the preview.')
+        invalidateOpenScoreTablePreview('Mappings changed. Close and reopen the score table to refresh the preview.', true)
     }
     mapperState.mappings = normalized
 
@@ -5896,7 +6162,7 @@ function persistMappingsFromUi() {
 }
 
 function clearMapperMappings(showStatus = true, options = {}) {
-    invalidateOpenScoreTablePreview('Mappings changed. Close and reopen the score table to refresh the preview.')
+    invalidateOpenScoreTablePreview('Mappings changed. Close and reopen the score table to refresh the preview.', true)
     $('#bsd-map-cards').html('')
     mapperState.mappings = []
     let clearPairStore = options && options.clearPairStore === true
@@ -6703,6 +6969,25 @@ function wireUiEvents() {
         select.val('')
     })
 
+    $('#bsd-copy-canvas-assignment-show-score-table').on('click', async function () {
+        let button = $(this)
+        if (button.prop('disabled') || button.attr('aria-disabled') === 'true') {
+            return
+        }
+
+        let returnFocusEl = this
+        button.attr('aria-disabled', 'true').text('Loading Score Table...')
+        try {
+            await openScoreTableModalForAssignmentHelper(
+                mapperState.copiedCanvasAssignmentId,
+                returnFocusEl
+            )
+        } finally {
+            button.removeAttr('aria-disabled').text('Show Score Table')
+            renderCopyCanvasAssignmentDetails()
+        }
+    })
+
     $('#bsd-copy-canvas-assignment-copy-due-date').on('click', async function () {
         let assignment = getAssignmentById(getCachedAssignmentsForSelectedCourse(), mapperState.copiedCanvasAssignmentId)
         let shortDueDate = getCanvasShortDate(assignment && assignment.due_at)
@@ -6823,6 +7108,61 @@ function wireUiEvents() {
     $('#bsd-open-options').on('click', () => {
         chrome.runtime.openOptionsPage()
     })
+
+    $('#bsd-clear-private-data').on('click', async function () {
+        let button = $(this)
+        button.prop('disabled', true).text('Clearing…')
+        try {
+            let response = await chrome.runtime.sendMessage({
+                from: 'sidepanel.js',
+                to: 'background.js',
+                title: 'clear_private_session_data'
+            })
+            if (!response || response.ok !== true) {
+                throw new Error(response && response.error ? response.error : 'Private data could not be cleared.')
+            }
+            await handlePrivateDataCleared(Number(response.generation), true)
+        } catch (e) {
+            setMapperStatus('Private session data could not be cleared. Try again.', true)
+        } finally {
+            button.prop('disabled', false).text('Clear Private Session Data')
+        }
+    })
+}
+
+async function handlePrivateDataCleared(generation, showStatus = false) {
+    let nextGeneration = Number(generation)
+    if (!Number.isSafeInteger(nextGeneration) || nextGeneration < 0) {
+        nextGeneration = await BsdPrivateData.getGeneration()
+    }
+    if (canvasFetchController) {
+        canvasFetchController.abort()
+    }
+    mapperState.privacyGeneration = nextGeneration
+    mapperState.canvasBaseUrl = ''
+    mapperState.selectedCanvasCourseId = ''
+    mapperState.copiedCanvasAssignmentId = ''
+    mapperState.canvasCourses = []
+    mapperState.canvasAssignmentsByCourse = {}
+    mapperState.submissionsByAssignmentByCourse = {}
+    mapperState.canvasSubmissionSyncByCourse = {}
+    mapperState.canvasStudentsByCourse = {}
+    mapperState.assignments = []
+    mapperState.submissionsByAssignment = {}
+    mapperState.synergyStudentIds = []
+    mapperState.canvasAuthRequired = false
+
+    closeScoreTableModal()
+    $('#bsd-map-cards').empty()
+    mappingCardCounter = 0
+    mappingRowCounter = 0
+    renderCanvasCourseOptions()
+    renderCanvasAssignmentSummary()
+    clearCanvasFetchProgress()
+    updateMapperReadyUi()
+    if (showStatus) {
+        setMapperStatus('Private student and Canvas session data cleared. Saved mappings and settings were kept.')
+    }
 }
 
 async function initializeCanvasSourceUi() {
@@ -6841,31 +7181,38 @@ async function initializeCanvasSourceUi() {
         let assignmentCount = getCourseAssignmentsFromCache(restoredCanvasCourse.id).length
         let assignmentText = assignmentCount === 1 ? '1 cached assignment' : `${assignmentCount} cached assignments`
         setCanvasCourseStatus(
-            `Restored saved Canvas course: ${courseLabel} (${assignmentText}). Click "Load Courses" to change it.`
+            `Restored saved Canvas course: ${courseLabel} (${assignmentText}). Loading all Canvas courses...`
         )
-        return
+    } else {
+        setCanvasCourseStatus('No saved Canvas course for this Synergy class. Loading courses...')
     }
 
-    setCanvasCourseStatus('No saved Canvas course for this Synergy class. Loading courses...')
     await loadCanvasCourses(false)
 }
 
 function wireBackgroundEvents() {
     chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'session' && changes[BsdPrivateData.GENERATION_KEY]) {
+            let nextGeneration = Number(changes[BsdPrivateData.GENERATION_KEY].newValue)
+            if (Number.isSafeInteger(nextGeneration) && nextGeneration !== mapperState.privacyGeneration) {
+                void handlePrivateDataCleared(nextGeneration, true)
+            }
+            return
+        }
         if (areaName === 'local') {
             let mappingChanged = Boolean(
                 changes[mapperStorageKey] ||
                 changes[mapperMappingsByPairStorageKey]
             )
             if (mappingChanged) {
-                invalidateOpenScoreTablePreview('Mappings changed. Close and reopen the score table to refresh the preview.')
+                invalidateOpenScoreTablePreview('Mappings changed. Close and reopen the score table to refresh the preview.', true)
             }
             if (mappingChanged && suppressNextMappingsRefresh) {
                 suppressNextMappingsRefresh = false
                 return
             }
 
-            let relevant = Boolean(changes.assignments || changes.submissionsByAssignment || mappingChanged)
+            let relevant = mappingChanged
             if (relevant && suppressLocalRefreshEvents) {
                 return
             }
@@ -6903,6 +7250,7 @@ function wireBackgroundEvents() {
 }
 
 $(async () => {
+    mapperState.privacyGeneration = await BsdPrivateData.initialize()
     wireUiEvents()
     wireInstructionHoverUi()
     wireBackgroundEvents()

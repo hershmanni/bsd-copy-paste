@@ -1,0 +1,31 @@
+# BSD Grade Sync Chrome Web Store metadata
+
+Last updated: September 17, 2026.
+
+## Listing
+
+- Name: BSD Grade Sync.
+- Current manifest version: `1.213`.
+- Short description: Copy grades from Canvas to Synergy!
+- Single purpose: Help Beaverton School District educators review, convert, and transfer Canvas assignment and rubric scores into the corresponding Synergy gradebook cells.
+
+## Permission justifications and privacy disclosures
+
+[Permission questions and responses](dev-store/permission-responses.md) contains the dashboard answers, data-category selections, publisher certifications, storage estimates, and unresolved URL requirements. Keep that document consistent with the submitted package.
+
+Current permissions: `scripting`, `storage`, `tabs`, and `sidePanel`. Host access covers `https://*.instructure.com/*`, `https://synergy.beaverton.k12.or.us/*`, and `https://syntrn.beaverton.k12.or.us/*`. Synergy content scripts also match the district production and training sites. Explicit Synergy host access replaces `activeTab`. The obsolete `contextMenus` and `unlimitedStorage` permissions have been removed.
+
+The extension keeps educational records only in memory-backed extension session storage, uses the existing Canvas browser session, and supports educator-requested transfers to Synergy. Session records disappear when Chrome restarts and can be cleared immediately from the side panel. Persistent local storage contains non-student mappings and preferences; conversion settings use Chrome synchronized storage. The implementation sends no student records to an extension-owned server or analytics service and executes packaged code rather than remotely hosted code.
+
+## Publishing readiness
+
+The minimal plain-text privacy-policy draft is [dev-store/privacy-policy.txt](dev-store/privacy-policy.txt). It explains local educational-record storage, Chrome-synchronized settings, read-only Canvas access, educator-requested Synergy writes, sharing restrictions, and deletion. Confirm the listed privacy contact and publish the completed policy at a publicly accessible HTTPS URL before entering that URL in the dashboard.
+
+Public support and privacy-policy URLs still require verification. Explicit host access for both supported Synergy sites authorizes programmatic injections without `activeTab`. Private caches use Chrome's bounded session-storage quota and evict inactive courses or remain in page memory rather than falling back to persistent storage.
+
+## Version history
+
+- `1.213` — September 17, 2026 — Moved private Canvas/student records to session-only storage, secured Canvas transport and extension messages, added explicit private-data clearing, removed `unlimitedStorage`, and removed unused legacy popup/DataTables assets.
+- `1.212` — September 15, 2026 — Draft: Bumped the manifest version for the current extension changes, removed obsolete context menus, and replaced `activeTab` with explicit host access for the two supported Synergy sites.
+
+Store assets remain in `dev-store`. This file is internal publishing documentation and should be excluded from the extension ZIP.

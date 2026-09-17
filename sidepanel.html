@@ -29,9 +29,7 @@
             <div id="bsd-canvas-auth-callout" class="bsd-canvas-auth-callout bsd-hidden">
                 <div class="bsd-canvas-auth-title">Canvas sign-in required</div>
                 <div class="bsd-canvas-auth-note">
-                    Sign in to
-                    <a href="https://bsd.instructure.com" target="_blank" rel="noopener noreferrer">bsd.instructure.com</a>,
-                    then reopen the sidepanel.
+                    Sign in to your school’s Canvas site in another tab, then reopen the side panel.
                 </div>
             </div>
             <div id="bsd-canvas-course-status"></div>
@@ -62,9 +60,9 @@
                 <div class="bsd-assignment-helper-head">
                     <div class="bsd-assignment-helper-copy">
                         <div class="bsd-assignment-helper-title">Assignment Helper</div>
-                        <div class="bsd-assignment-helper-note">Copy a Canvas assignment title, assign date, due date, URL, or formatted link while creating the matching Synergy assignment.</div>
+                        <div class="bsd-assignment-helper-note">Review Canvas scores or copy an assignment title, assign date, due date, URL, or formatted link while creating the matching Synergy assignment.</div>
                     </div>
-                    <button id="bsd-toggle-assignment-helper" type="button">Show Assignment Helper</button>
+                    <button id="bsd-toggle-assignment-helper" type="button" aria-expanded="false" aria-controls="bsd-assignment-helper-body">Show Assignment Helper</button>
                 </div>
                 <div id="bsd-assignment-helper-body" class="bsd-assignment-helper-body bsd-hidden">
                     <label class="bsd-copy-assignment-label" for="bsd-copy-canvas-assignment">Copy Canvas Assignment Title</label>
@@ -81,7 +79,9 @@
                             <button id="bsd-copy-canvas-assignment-copy-url" class="bsd-copy-assignment-action" type="button">Copy URL</button>
                             <button id="bsd-copy-canvas-assignment-copy-formatted-link" class="bsd-copy-assignment-action" type="button">Copy Formatted Link</button>
                         </div>
-                        <div id="bsd-copy-canvas-assignment-meta" class="bsd-copy-assignment-meta"></div>
+                        <div id="bsd-copy-canvas-assignment-meta" class="bsd-copy-assignment-meta">
+                            <button id="bsd-copy-canvas-assignment-show-score-table" class="bsd-copy-assignment-action" type="button">Show Score Table</button>
+                        </div>
                         <div class="bsd-copy-assignment-outcomes-wrap">
                             <div class="bsd-copy-assignment-outcomes-title">Canvas Targets</div>
                             <ul id="bsd-copy-canvas-assignment-outcomes" class="bsd-copy-assignment-outcomes"></ul>
@@ -127,9 +127,13 @@
 
         <div id="bsd-map-cards"></div>
 
+        <div class="bsd-private-data-actions">
+            <button id="bsd-clear-private-data" class="bsd-clear-private-data" type="button">Clear Private Session Data</button>
+        </div>
+
         <div id="bsd-score-table-modal" class="bsd-score-table-modal bsd-hidden" aria-hidden="true">
             <div class="bsd-score-table-backdrop"></div>
-            <div class="bsd-score-table-dialog" role="dialog" aria-modal="true" aria-labelledby="bsd-score-table-title">
+            <div class="bsd-score-table-dialog" role="dialog" aria-modal="true" aria-labelledby="bsd-score-table-title" aria-describedby="bsd-score-table-subtitle bsd-score-table-note">
                 <div class="bsd-score-table-head">
                     <div class="bsd-score-table-head-copy">
                         <div id="bsd-score-table-title" class="bsd-score-table-title">Canvas Score Table</div>
@@ -144,6 +148,7 @@
                 <div id="bsd-score-table-empty" class="bsd-score-table-empty bsd-hidden"></div>
                 <div id="bsd-score-table-wrap" class="bsd-score-table-wrap">
                     <table id="bsd-score-table">
+                        <caption id="bsd-score-table-caption" class="bsd-visually-hidden">Canvas score review table</caption>
                         <thead></thead>
                         <tbody></tbody>
                     </table>
@@ -155,7 +160,8 @@
         </div>
     </div>
 
-    <script src="scripts/jquery-3.6.3.min.js"></script>
+    <script src="scripts/jquery-3.7.1.min.js"></script>
+    <script src="scripts/private-data.js"></script>
     <script src="scripts/score-conversion.js"></script>
     <script src="scripts/sidepanel.js"></script>
 </body>

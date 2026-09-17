@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BSD Grade Sync: Settings</title>
-    <script src="scripts/jquery-3.6.3.min.js"></script>
+    <script src="scripts/jquery-3.7.1.min.js"></script>
     <script src="scripts/jquery-ui.js"></script>
     <script src="scripts/score-conversion.js"></script>
     <link rel="stylesheet" href="scripts/jquery-ui.css">
@@ -12,6 +12,10 @@
 </head>
 <body>
     <main class="options-shell">
+        <div class="options-actions options-actions-floating">
+            <button id="back" type="button" class="secondary">Close tab</button>
+        </div>
+
         <header>
             <h1>BSD Grade Sync Settings</h1>
             <p>Configure how Canvas rubric scores become Synergy grade values.</p>
@@ -23,7 +27,7 @@
 
             <div class="options-field options-rounding-field">
                 <label for="amount">For unmatched outcomes, round up when the decimal is at least</label>
-                <input type="number" id="amount" min="0.01" max="0.99" step="0.01">
+                <input type="number" id="amount" min="0.01" max="0.99" step="0.01" aria-describedby="explanation status">
                 <div id="rounding"></div>
                 <div id="explanation" class="options-help"></div>
             </div>
@@ -31,7 +35,6 @@
             <fieldset id="missing" class="options-fieldset">
                 <legend>Canvas missing, blank, or unmatched score that rounds to zero</legend>
                 <label><input type="radio" name="missing" value="comment"> Comment (Mi)</label>
-                <label><input type="radio" name="missing" value="score"> Score (N)</label>
                 <label><input type="radio" name="missing" value="skip"> Skip</label>
             </fieldset>
             <p class="options-help">A numeric zero covered by a conversion rule is a real score. For the BSD default rule, zero converts to E unless Canvas explicitly marks it missing.</p>
@@ -64,10 +67,6 @@
         </section>
 
         <div id="status" class="options-status" aria-live="polite"></div>
-        <div class="options-actions">
-            <button id="save" type="button" class="primary">Save settings</button>
-            <button id="back" type="button" class="secondary"></button>
-        </div>
     </main>
 
     <script src="scripts/options.js"></script>

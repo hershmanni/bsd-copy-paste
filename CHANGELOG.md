@@ -4,6 +4,19 @@ User-facing release notes reconstructed from manifest history in this repo.
 
 Versions `1.206` and `1.207` do not appear in git history.
 
+## 1.213 - 2026-09-17
+
+- Replaced `activeTab` with explicit host permissions for the district Synergy production and training sites so score previews and transfers can run without a temporary tab-access grant.
+- Removed the obsolete grade-transfer context menus and the `contextMenus` permission.
+- Moved student, course, assignment, submission, and Canvas-session data from persistent local storage to memory-backed session storage, with an explicit clear action and stale-fetch protection.
+- Restricted Canvas requests to validated HTTPS `*.instructure.com` tenants with no-store, no-referrer, and redirect-blocking request behavior.
+- Removed `unlimitedStorage`, the unused legacy grading popup and DataTables bundle, and obsolete loading and duplicate icon assets.
+- Reduced paste messages to the selected assignment data and removed content-script access to extension storage.
+
+- Settings now save every valid change automatically without a Save button.
+- Missing, blank, and unmatched-zero scores now offer only Comment (`Mi`) or Skip; the former Score (`N`) preference migrates to Skip.
+- The side panel is now available only on a verified Synergy Grade Book tab and closes when that gradebook is no longer in view.
+
 ## 1.211 - 2026-09-04
 
 - Removed the legacy BLT name detection and R/G/CI score conversion.
@@ -16,6 +29,7 @@ Versions `1.206` and `1.207` do not appear in git history.
 - Added drag-and-drop ordering for rules and their individual thresholds, with keyboard reordering controls retained.
 - Added a Synergy Score column to the score table showing the exact converted value that Paste All will use for each mapped student score.
 - Added per-threshold exclusive (`<`) and inclusive (`≤`) boundary choices while automatically migrating existing exclusive-bound configurations.
+- Added the score table to Assignment Helper, including planned values for newly created assignments and live changed-value comparison when an exact Synergy assignment match exists.
 
 ## 1.209 - 2026-04-04
 

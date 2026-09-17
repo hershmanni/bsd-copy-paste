@@ -1,10 +1,8 @@
-importScripts('score-conversion.js')
-
-// TODO
-// update contextMenu persistence...
+importScripts('private-data.js', 'score-conversion.js')
 
 const ACTION_POPUP_INFO = 'popup_info.html'
 const SIDEPANEL_PATH = 'sidepanel.html'
+const OPEN_SIDEPANEL_TAB_KEY_PREFIX = 'bsdOpenSidePanelTab.'
 
 function isSynergyUrl(url) {
     return Boolean(
@@ -39,7 +37,7 @@ function sendMessageToTab(tabId, message) {
 async function ensureSynergyContentScript(tabId) {
     await chrome.scripting.executeScript({
         target: { tabId: tabId },
-        files: ['scripts/jquery-3.6.3.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js']
+        files: ['scripts/jquery-3.7.1.min.js', 'scripts/score-conversion.js', 'scripts/synergy.js']
     })
 }
 
@@ -64,7 +62,7 @@ async function checkSynergyGradebookTab(tab) {
         }
     } catch (e) {
         if (!isMessagingConnectionError(e)) {
-            return { eligible: false, reason: String(e && e.message ? e.message : e) }
+            return { eligible: false, reason: 'Could not verify Synergy Grade Book page.' }
         }
 
         try {
@@ -77,7 +75,7 @@ async function checkSynergyGradebookTab(tab) {
                 }
             }
         } catch (retryErr) {
-            return { eligible: false, reason: String(retryErr && retryErr.message ? retryErr.message : retryErr) }
+            return { eligible: false, reason: 'Could not verify Synergy Grade Book page.' }
         }
     }
 
@@ -91,7 +89,7 @@ async function setActionPopupSafe(tabId, popupPath) {
             popup: popupPath
         })
     } catch (e) {
-        console.log('setPopup failed', e)
+        console.warn('ACTION_POPUP_UPDATE_FAILED')
     }
 }
 
@@ -100,14 +98,83 @@ async function setSidePanelOptionsSafe(tabId, enabled) {
         return
     }
     try {
-        await chrome.sidePanel.setOptions({
+        let options = {
             tabId: tabId,
-            path: SIDEPANEL_PATH,
             enabled: Boolean(enabled)
-        })
+        }
+        if (enabled) {
+            options.path = SIDEPANEL_PATH
+        }
+        await chrome.sidePanel.setOptions(options)
     } catch (e) {
-        console.log('sidePanel.setOptions failed', e)
+        console.warn('SIDE_PANEL_OPTIONS_UPDATE_FAILED')
     }
+}
+
+function getOpenSidePanelStorageKey(windowId) {
+    return `${OPEN_SIDEPANEL_TAB_KEY_PREFIX}${windowId}`
+}
+
+async function getTrackedOpenSidePanelTab(windowId) {
+    let key = getOpenSidePanelStorageKey(windowId)
+    let stored = await chrome.storage.session.get(key)
+    return Number(stored[key]) || null
+}
+
+async function trackOpenSidePanel(info) {
+    if (!info || !Number.isInteger(info.windowId) || !Number.isInteger(info.tabId)) {
+        return
+    }
+    await chrome.storage.session.set({
+        [getOpenSidePanelStorageKey(info.windowId)]: info.tabId
+    })
+}
+
+async function clearTrackedOpenSidePanel(windowId, expectedTabId = null) {
+    if (!Number.isInteger(windowId)) {
+        return
+    }
+    let key = getOpenSidePanelStorageKey(windowId)
+    if (expectedTabId != null) {
+        let trackedTabId = await getTrackedOpenSidePanelTab(windowId)
+        if (trackedTabId !== expectedTabId) {
+            return
+        }
+    }
+    await chrome.storage.session.remove(key)
+}
+
+async function closeSidePanelForTab(tabId, windowId) {
+    if (!Number.isInteger(tabId) || !chrome.sidePanel || !chrome.sidePanel.close) {
+        return
+    }
+    try {
+        await chrome.sidePanel.close({ tabId: tabId })
+    } catch (e) {
+        if (Number.isInteger(windowId)) {
+            try {
+                await chrome.sidePanel.close({ windowId: windowId })
+            } catch (windowError) {
+                console.warn('SIDE_PANEL_WINDOW_CLOSE_FAILED')
+            }
+        } else {
+            console.warn('SIDE_PANEL_TAB_CLOSE_FAILED')
+        }
+    } finally {
+        await clearTrackedOpenSidePanel(windowId, tabId)
+    }
+}
+
+async function applyGradebookEligibilityToTab(tab, eligible) {
+    if (!tab || !Number.isInteger(tab.id)) {
+        return
+    }
+    let isEligible = Boolean(eligible && isSynergyUrl(tab.url))
+    if (!isEligible) {
+        await closeSidePanelForTab(tab.id, tab.windowId)
+    }
+    await setActionPopupSafe(tab.id, isEligible ? '' : ACTION_POPUP_INFO)
+    await setSidePanelOptionsSafe(tab.id, isEligible)
 }
 
 async function configureActionForTab(tab) {
@@ -115,22 +182,14 @@ async function configureActionForTab(tab) {
         return
     }
 
-    let popupPath = ACTION_POPUP_INFO
     let sidePanelEnabled = false
 
     if (isSynergyUrl(tab.url)) {
         let check = await checkSynergyGradebookTab(tab)
-        if (check.eligible) {
-            popupPath = ''
-            sidePanelEnabled = true
-        } else {
-            popupPath = ACTION_POPUP_INFO
-            sidePanelEnabled = false
-        }
+        sidePanelEnabled = Boolean(check.eligible)
     }
 
-    await setActionPopupSafe(tab.id, popupPath)
-    await setSidePanelOptionsSafe(tab.id, sidePanelEnabled)
+    await applyGradebookEligibilityToTab(tab, sidePanelEnabled)
 }
 
 async function configureActionForTabId(tabId) {
@@ -149,7 +208,7 @@ async function configureActionForActiveTabs() {
             await configureActionForTab(tabs[i])
         }
     } catch (e) {
-        console.log('configureActionForActiveTabs failed', e)
+        console.warn('ACTION_CONFIGURATION_FAILED')
     }
 }
 
@@ -168,29 +227,82 @@ async function handleActionClick(tab) {
             // Must be called directly in the user gesture path.
             await chrome.sidePanel.open({ tabId: tab.id })
         } catch (e) {
-            console.log('sidePanel.open failed', e)
+            console.warn('SIDE_PANEL_OPEN_FAILED')
         }
     }
 
     // Re-validate tab eligibility after opening attempt so action/panel state stays in sync.
-    configureActionForTab(tab).catch((e) => {
-        console.log('configureActionForTab after action click failed', e)
-    })
+    try {
+        await configureActionForTab(tab)
+    } catch (e) {
+        console.warn('ACTION_TAB_RECHECK_FAILED')
+    }
 }
 
-function onTabActivated(activeInfo) {
-    configureActionForTabId(activeInfo.tabId)
+async function onTabActivated(activeInfo) {
+    try {
+        // Leave a tab-specific panel open on its gradebook tab. Chrome hides it
+        // on ineligible tabs and restores it when that gradebook tab is active again.
+        await configureActionForTabId(activeInfo.tabId)
+    } catch (e) {
+        console.warn('SIDE_PANEL_TAB_ACTIVATION_UPDATE_FAILED')
+    }
 }
 
-function onTabUpdated(tabId, changeInfo, tab) {
+async function onTabUpdated(tabId, changeInfo, tab) {
     if (!changeInfo || (!Object.prototype.hasOwnProperty.call(changeInfo, 'url') && changeInfo.status !== 'complete')) {
         return
     }
-    configureActionForTab(tab)
+    try {
+        await configureActionForTab(tab)
+    } catch (e) {
+        console.warn('SIDE_PANEL_TAB_UPDATE_FAILED')
+    }
 }
 
-function onRuntimeLifecycle() {
-    configureActionForActiveTabs()
+async function onTabRemoved(tabId, removeInfo) {
+    try {
+        await clearTrackedOpenSidePanel(removeInfo && removeInfo.windowId, tabId)
+    } catch (e) {
+        console.warn('SIDE_PANEL_TAB_STATE_CLEAR_FAILED')
+    }
+}
+
+async function onSidePanelOpened(info) {
+    try {
+        await trackOpenSidePanel(info)
+    } catch (e) {
+        console.warn('SIDE_PANEL_OPEN_STATE_TRACK_FAILED')
+    }
+}
+
+async function onSidePanelClosed(info) {
+    try {
+        await clearTrackedOpenSidePanel(info && info.windowId, info && info.tabId)
+    } catch (e) {
+        console.warn('SIDE_PANEL_CLOSE_STATE_CLEAR_FAILED')
+    }
+}
+
+async function migrateLegacyMissingPreference() {
+    let items = await chrome.storage.sync.get('missingPref')
+    if (items.missingPref === 'score') {
+        await chrome.storage.sync.set({ missingPref: 'skip' })
+    }
+}
+
+async function onRuntimeLifecycle() {
+    try {
+        await BsdPrivateData.initialize()
+    } catch (e) {
+        console.warn('PRIVATE_DATA_INITIALIZATION_FAILED')
+    }
+    try {
+        await migrateLegacyMissingPreference()
+    } catch (e) {
+        console.warn('SETTINGS_MIGRATION_FAILED')
+    }
+    await configureActionForActiveTabs()
 }
 
 
@@ -199,143 +311,6 @@ function onRuntimeLifecycle() {
 //     // assuming multiple scores
 //     return scores[0].rubric_id
 // }
-
-async function getRoundingDecimal() {
-    let p = new Promise((resolve, reject) => {
-        chrome.storage.sync.get(
-            {
-                roundUpFrom: 0.5
-            },
-            (items) => {
-                chrome.runtime.lastError
-                ? reject(Error(chrome.runtime.lastError.message))
-                : resolve (items.roundUpFrom)
-            }
-        )
-    })
-    return p
-}
-
-async function getMissingPref() {
-    let p = new Promise((resolve, reject) => {
-        chrome.storage.sync.get(
-            {
-                missingPref: "skip"
-            },
-            (items) => {
-                chrome.runtime.lastError
-                ? reject(Error(chrome.runtime.lastError.message))
-                : resolve (items.missingPref)
-            }
-        )
-    })
-    return p
-}
-
-async function getScoreSettingsSnapshot() {
-    let items = await chrome.storage.sync.get([
-        'roundUpFrom',
-        'missingPref',
-        BsdScoreConversion.STORAGE_KEY
-    ])
-    let result = BsdScoreConversion.createSettingsSnapshot(items, {
-        configPresent: Object.prototype.hasOwnProperty.call(items, BsdScoreConversion.STORAGE_KEY)
-    })
-    if (!result.ok) {
-        throw new Error(`Score conversion settings are invalid: ${result.error}`)
-    }
-    return result.snapshot
-}
-
-function getAssignmentIdFromSubmissions(submissions) {
-    if (!submissions || submissions.length === 0) {
-        return null
-    }
-    return submissions[0].assign_id
-}
-
-function getAssignmentById(assignments, assign_id) {
-    if (Object.keys(assignments).length == 0) {
-        console.log('No assignments')
-        return null
-    }
-    let my_assign = null
-    assignments.forEach((a) => {
-        if (a.id == assign_id) {
-            my_assign = a
-        }  
-    })
-    if (my_assign == null) {
-        console.log(`Assignment ${assign_id} not found in ${assignments.length}`)
-    }
-    
-    return my_assign
-}
-
-const getRubrics = (assignment) => {
-    let rubrics = []
-    assignment.rubric.forEach((r) => {
-        // console.log(`rubric: ${JSON.stringify(r)}`)
-        // console.log(`ALT code: ${r.description}\nALT Desc: ${r.long_description}`)
-        let rubric = {
-            id: r.id,
-            alt_code: r.description,
-            alt_text: r.long_description,
-        }
-        rubrics.push(rubric)
-    })
-    return(rubrics)
-}
-
-const getRubric = (assignment, rubric_id) => {
-    let rubric = {}
-    getRubrics(assignment).forEach((r) =>{
-        if (r.id == rubric_id) {
-            rubric = r
-        }  
-    })
-    return(rubric)
-}
-
-async function bg_get_submissions() {
-    let submissions = []
-    await chrome.storage.local.get(['submissions']).then((response) => {
-        submissions = response.submissions || []
-        console.log(`found ${submissions.length} submissions in local storage`)
-    })
-
-    if (submissions.length > 0) {
-        let assign_id = getAssignmentIdFromSubmissions(submissions)
-        console.log(`returning ${submissions.length} submissions for assign ${assign_id} from background.`)
-    } else {
-        console.log('No submissions found in local storage')
-    }
-    return(submissions)
-}
-
-async function bg_get_assignments() {
-    let assignments = []
-    await chrome.storage.local.get(['assignments']).then((response) => {
-        assignments = response.assignments || []
-        console.log(`Found ${assignments.length} assignments in local storage`)
-    })
-    console.log(`returning ${assignments.length} assignments from background`);
-    return(assignments);
-}
-
-async function bg_get_submissions_by_assignment() {
-    let submissions_by_assignment = {}
-    await chrome.storage.local.get(['submissionsByAssignment']).then((response) => {
-        submissions_by_assignment = response.submissionsByAssignment || {}
-    })
-    console.log(`returning submissionsByAssignment with ${Object.keys(submissions_by_assignment).length} assignment keys`)
-    return submissions_by_assignment
-}
-
-async function bg_clear_all() {
-    await chrome.storage.local.clear()
-    await chrome.contextMenus.removeAll()
-}
 
 function bg_syn_update(score, synergy_id, row_index, col_index) {
     function normalizeScoreEntryValue(value) {
@@ -726,7 +701,7 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
     let commentColByScoreCol = buildCommentColumnMap(scoreTable, hostDoc)
     let targetRow = scoreTable.querySelector(`tr[aria-rowindex="${row_index}"]`)
     if (!targetRow) {
-        throw new Error(`Could not find Synergy row ${row_index}.`)
+        throw new Error('SCORE_ROW_NOT_FOUND')
     }
 
     let matchedRow = null
@@ -741,26 +716,23 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
     })
 
     if (!matchedRow) {
-        throw new Error(`Could not find Synergy row for student ID ${synergy_id}.`)
+        throw new Error('SCORE_STUDENT_NOT_FOUND')
     }
 
     let matchedRowIndex = String(matchedRow.getAttribute('aria-rowindex') || '')
     if (matchedRowIndex !== String(row_index)) {
-        throw new Error(`Received ${synergy_id}, row ${row_index} but should be row: ${matchedRowIndex}`)
+        throw new Error('SCORE_ROW_MISMATCH')
     }
 
     let targetCell = targetRow.querySelector(`td[aria-colindex="${col_index}"]`)
     if (!targetCell) {
-        throw new Error(`Target column ${col_index} was not found in row ${row_index}.`)
+        throw new Error('SCORE_CELL_NOT_FOUND')
     }
 
     let writeResult = applyScoreValue(targetCell, targetRow, score, col_index, commentColByScoreCol)
 
     return {
         ok: true,
-        row: String(row_index),
-        col: String(col_index),
-        synergy_id: String(synergy_id),
         updated: Boolean(writeResult.updated),
         skipped_identical: Boolean(writeResult.skipped_identical)
     }
@@ -1126,8 +1098,7 @@ function bg_syn_update_batch(updates) {
             ok: true,
             updated_count: 0,
             skipped_identical_count: 0,
-            failed_count: 0,
-            results: []
+            failed_count: 0
         }
     }
 
@@ -1181,8 +1152,6 @@ function bg_syn_update_batch(updates) {
     let updatedCount = 0
     let skippedIdenticalCount = 0
     let failedCount = 0
-    let results = []
-
     safeUpdates.forEach((rawUpdate) => {
         let update = rawUpdate && typeof rawUpdate === 'object' ? rawUpdate : {}
         let score = update.score == null ? '' : String(update.score)
@@ -1197,22 +1166,22 @@ function bg_syn_update_batch(updates) {
 
             let targetRow = rowByIndex[rowIndex]
             if (!targetRow) {
-                throw new Error(`Could not find Synergy row ${rowIndex}.`)
+                throw new Error('SCORE_ROW_NOT_FOUND')
             }
 
             let matchedRow = rowBySynergyId[synergyId]
             if (!matchedRow) {
-                throw new Error(`Could not find Synergy row for student ID ${synergyId}.`)
+                throw new Error('SCORE_STUDENT_NOT_FOUND')
             }
 
             let matchedRowIndex = String(matchedRow.getAttribute('aria-rowindex') || '')
             if (matchedRowIndex !== rowIndex) {
-                throw new Error(`Received ${synergyId}, row ${rowIndex} but should be row: ${matchedRowIndex}`)
+                throw new Error('SCORE_ROW_MISMATCH')
             }
 
             let targetCell = targetRow.querySelector(`td[aria-colindex="${colIndex}"]`)
             if (!targetCell) {
-                throw new Error(`Target column ${colIndex} was not found in row ${rowIndex}.`)
+                throw new Error('SCORE_CELL_NOT_FOUND')
             }
 
             let writeResult = applyScoreValue(targetCell, targetRow, score, colIndex, commentColByScoreCol)
@@ -1221,23 +1190,8 @@ function bg_syn_update_batch(updates) {
             } else if (writeResult.skipped_identical) {
                 skippedIdenticalCount++
             }
-            results.push({
-                ok: true,
-                synergy_id: synergyId,
-                row: rowIndex,
-                col: colIndex,
-                updated: Boolean(writeResult.updated),
-                skipped_identical: Boolean(writeResult.skipped_identical)
-            })
         } catch (e) {
             failedCount++
-            results.push({
-                ok: false,
-                synergy_id: synergyId,
-                row: rowIndex,
-                col: colIndex,
-                error: e && e.message ? e.message : String(e)
-            })
         }
     })
 
@@ -1245,8 +1199,7 @@ function bg_syn_update_batch(updates) {
         ok: true,
         updated_count: updatedCount,
         skipped_identical_count: skippedIdenticalCount,
-        failed_count: failedCount,
-        results: results
+        failed_count: failedCount
     }
 }
 
@@ -1596,371 +1549,174 @@ function bg_syn_get_score_table_preview(colIndexes) {
     }
 }
 
-async function call_syn_paste(tabId, submissions, rubricId, outcomeName) {
-    console.log('call_syn_paste received:', { tabId, rubricId, outcomeName })
-
-    if (!Array.isArray(submissions) || submissions.length === 0) {
-        console.log(`No submissions available for rubric ${rubricId}; skipping paste request`)
-        return
-    }
-    let settingsSnapshot = await getScoreSettingsSnapshot()
-
-    let my_message = {
-        from: 'background.js',
-        to: 'synergy.js',
-        title: 'synergy_paste',
-        body: 'Please paste values now',
-        rubricId: String(rubricId),
-        outcomeName: String(outcomeName || ''),
-        settingsSnapshot: settingsSnapshot,
-        attachment: submissions
-    }
-
-    chrome.tabs.sendMessage(tabId, my_message, (response) => {
-        if (chrome.runtime.lastError) {
-            console.log(`sendMessage to tab ${tabId} failed: ${chrome.runtime.lastError.message}`)
+async function handleGradebookEligibilityChanged(request, sender, sendResponse) {
+    try {
+        let tab = sender && sender.tab ? sender.tab : null
+        if (!tab) {
+            sendResponse({ ok: false, error: 'No Synergy tab was attached to the eligibility update.' })
             return
         }
-        console.log(`bg asked tab ${tabId} for paste with ${submissions.length} submissions and heard: ${response}`)
-    })
+        await applyGradebookEligibilityToTab(tab, Boolean(request.eligible))
+        sendResponse({ ok: true })
+    } catch (e) {
+        console.warn('GRADEBOOK_ELIGIBILITY_UPDATE_FAILED')
+        sendResponse({ ok: false, error: 'Could not update the gradebook side-panel state.' })
+    }
 }
 
-function contextListener(info, tab) {
-    // console.log('bg received click event...');
-    bg_get_assignments().then((assignments)=> {
-        bg_get_submissions().then((submissions) => {
-            if (!assignments || assignments.length === 0 || !submissions || submissions.length === 0) {
-                console.log('Context click ignored because assignments/submissions are not loaded')
-                return
-            }
-            let assign_id = getAssignmentIdFromSubmissions(submissions)
-            if (!assign_id) {
-                console.log('Context click ignored because assignment id could not be determined')
-                return
-            }
-            let assignment = getAssignmentById(assignments, assign_id)
-            if (!assignment) {
-                console.log(`Context click ignored because assignment ${assign_id} was not found`)
-                return
-            }
-            if (info.menuItemId == 'assignment') {
-                //pass 
-            } else {
-                // console.log('context click w/ info, tab}', info, tab)
-                
-                // console.log(`paste requested on url: ${sender.tab.url}`);
-                let rubric_id = info.menuItemId
-                
-                // console.log(`rubric_id: ${rubric_id}`)
-                // console.log('Info: ',info)
-                // let rubric = getRubric(assignment, rubric_id)
-                // console.log(`User requested paste scores for ${rubric.alt_code} - ${assignment.name}`)
-                // console.log(`call_syn_paste with ${tab.id} and ${rubric_id}`)
-
-                let rubric = getRubric(assignment, rubric_id)
-                if (!rubric || !rubric.alt_code) {
-                    console.log(`Context click ignored because rubric ${rubric_id} was not found`)
-                    return
-                }
-                call_syn_paste(tab.id, submissions, rubric_id, rubric.alt_code).catch((error) => {
-                    console.log('Context-menu paste could not start:', error)
-                    sendMessageToTab(tab.id, {
-                        from: 'background.js',
-                        to: 'synergy.js',
-                        title: 'score_settings_error',
-                        error: error && error.message ? error.message : String(error)
-                    }).catch(() => {})
-                })
-            }
-        })
-    })
+function isTrustedSynergySender(sender) {
+    return Boolean(
+        sender &&
+        sender.id === chrome.runtime.id &&
+        sender.tab &&
+        Number.isInteger(sender.tab.id) &&
+        isSynergyUrl(sender.tab.url)
+    )
 }
 
-function setupContextMenu(assignments, submissions) {
-    console.log(`Setting up contextMenu with assignments, submissions:`)
-    console.log(assignments, submissions)
-    if (!assignments || assignments.length === 0 || !submissions || submissions.length === 0) {
-        console.log('Skipping contextMenu setup because assignments/submissions are empty')
-        return
-    }
-    let assign_id = getAssignmentIdFromSubmissions(submissions)
-    if (!assign_id) {
-        console.log('Skipping contextMenu setup because assignment id was not found in submissions')
-        return
-    }
-    // console.log(`getAssignment id: ${assign_id}`)
+function isTrustedSidePanelSender(sender) {
+    return Boolean(
+        sender &&
+        sender.id === chrome.runtime.id &&
+        sender.url === chrome.runtime.getURL(SIDEPANEL_PATH)
+    )
+}
 
-    // fetches assignments from global var...
-    // convert to storage request...
-    let assignment = getAssignmentById(assignments, assign_id)
-    if (!assignment) {
-        console.log(`Skipping contextMenu setup because assignment ${assign_id} was not found`)
-        return
-    }
-    let rubrics = getRubrics(assignment)
+function isValidInjectionUpdate(update) {
+    return Boolean(
+        update && typeof update === 'object' &&
+        String(update.synergy_id || '').length > 0 && String(update.synergy_id || '').length <= 128 &&
+        /^\d{1,6}$/.test(String(update.row || '')) &&
+        /^\d{1,5}$/.test(String(update.col || '')) &&
+        String(update.score == null ? '' : update.score).length <= 64
+    )
+}
 
-    // update contextMenu
-    chrome.contextMenus.removeAll()
-    chrome.contextMenus.create(
-        createProperties = {
-            id: 'assignment', 
-            title: assignment.name,
-            contexts: ["editable"],
-            type: 'normal',
-            documentUrlPatterns: ["https://synergy.beaverton.k12.or.us/*","https://syntrn.beaverton.k12.or.us/*"]
-        });
-
-    rubrics.forEach((r, index) => {
-        let alt_code, alt_text
-        alt_code = r.alt_code
-        
-        if (r.alt_text == null) {
-            alt_text = '(no outcome description available)'
-        } else {
-            alt_text = r.alt_text.slice(0, 35)
+function findSuccessfulInjectionResult(injectionResults) {
+    let results = Array.isArray(injectionResults) ? injectionResults : []
+    for (let i = 0; i < results.length; i++) {
+        if (results[i] && results[i].result && results[i].result.ok) {
+            return results[i].result
         }
-        
-        chrome.contextMenus.create(
-            createProperties = {
-                id: r.id, 
-                parentId: 'assignment',
-                title: `${alt_code} - ${alt_text}`,
-                contexts: ["editable"],
-                type: 'normal',
-                documentUrlPatterns: ["https://synergy.beaverton.k12.or.us/*","https://syntrn.beaverton.k12.or.us/*"]
-            }
-        )
-    })
-    addContextListener()
+    }
+    return null
 }
 
-function addContextListener() {
-    if (!chrome.contextMenus.onClicked.hasListener(contextListener)) {
-        console.log('No contextMenu listener, adding contextListener!')
-        chrome.contextMenus.onClicked.addListener(contextListener)    
-    } else {
-        console.log('Already have contextListener for contextMenu, no additional listener being added')
+async function handleSingleInjection(request, sender, sendResponse) {
+    if (!isValidInjectionUpdate(request)) {
+        sendResponse({ ok: false, error: 'Invalid score update request.' })
+        return
+    }
+    try {
+        let injectionResults = await chrome.scripting.executeScript({
+            world: 'MAIN',
+            args: [request.score, request.synergy_id, request.row, request.col],
+            target: { tabId: sender.tab.id },
+            func: bg_syn_update
+        })
+        let successfulResult = findSuccessfulInjectionResult(injectionResults)
+        sendResponse(successfulResult
+            ? { ok: true, result: successfulResult }
+            : { ok: false, error: 'No editable score cell was updated.' })
+    } catch (e) {
+        console.warn('SYNERGY_SCORE_INJECTION_FAILED')
+        sendResponse({ ok: false, error: 'Score update failed.' })
+    }
+}
+
+async function handleBatchInjection(request, sender, sendResponse) {
+    let updates = Array.isArray(request.updates) ? request.updates : []
+    if (updates.length === 0 || updates.length > 2000 || !updates.every(isValidInjectionUpdate)) {
+        sendResponse({ ok: false, error: 'Invalid batch score update request.' })
+        return
+    }
+    try {
+        let injectionResults = await chrome.scripting.executeScript({
+            world: 'MAIN',
+            args: [updates],
+            target: { tabId: sender.tab.id },
+            func: bg_syn_update_batch
+        })
+        let successfulResult = findSuccessfulInjectionResult(injectionResults)
+        sendResponse(successfulResult
+            ? { ok: true, result: successfulResult }
+            : { ok: false, error: 'No editable score cells were updated.' })
+    } catch (e) {
+        console.warn('SYNERGY_BATCH_INJECTION_FAILED')
+        sendResponse({ ok: false, error: 'Batch score update failed.' })
+    }
+}
+
+async function handleScorePreview(request, sender, sendResponse) {
+    let colIndexes = Array.isArray(request.colIndexes)
+        ? request.colIndexes.map((value) => String(value)).filter((value) => /^\d{1,5}$/.test(value)).slice(0, 500)
+        : []
+    try {
+        let injectionResults = await chrome.scripting.executeScript({
+            world: 'MAIN',
+            args: [colIndexes],
+            target: { tabId: sender.tab.id },
+            func: bg_syn_get_score_table_preview
+        })
+        let successfulResult = findSuccessfulInjectionResult(injectionResults)
+        sendResponse(successfulResult
+            ? { ok: true, result: successfulResult }
+            : { ok: false, error: 'Could not inspect visible Synergy score cells.' })
+    } catch (e) {
+        console.warn('SYNERGY_SCORE_PREVIEW_FAILED')
+        sendResponse({ ok: false, error: 'Could not inspect visible Synergy score cells.' })
+    }
+}
+
+async function handlePrivateDataClear(sendResponse) {
+    try {
+        let generation = await BsdPrivateData.clearPrivateData()
+        sendResponse({ ok: true, generation: generation })
+    } catch (e) {
+        console.warn('PRIVATE_DATA_CLEAR_FAILED')
+        sendResponse({ ok: false, error: 'Private session data could not be cleared.' })
     }
 }
 
 function mainListener(request, sender, sendResponse) {
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "sending_assignments") {
-        console.log('Background received a message from popup.js: ' + request.body);
-        
-        let assignments = request.attachment;
-        chrome.storage.local.set({
-            'assignments': assignments
-        }, () => {
-            console.log(`${assignments.length} assignments written to local storage`)
-        })
-        sendResponse('Thanks for sending! Assignments updated in background')
+    if (!request || typeof request !== 'object' || request.to !== 'background.js') {
+        return false
     }
 
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "sending_submissions") {
-        console.log('Background received a message from popup.js: ' + request.body);
-
-        let submissions = request.attachment;
-        chrome.storage.local.set({
-            'submissions': submissions
-        },() => {
-            console.log(`${submissions.length} submissions sent to local storage`)
-        })
-
-        // fetch assignments from local.storage
-
-        chrome.storage.local.get(['assignments','submissions']).then((result) => {
-            let assignments = result.assignments
-            // we have submissions from the listener and assignments from storage...
-            // let's make the menu!
-            setupContextMenu(assignments, submissions)
-        })
-
-        // if submissions exist, then there should be assignments
-        sendResponse('Thanks for sending! Submissions updated in background');
-    }
-
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "sending_submissions_bulk") {
-        console.log('Background received bulk submissions from popup.js')
-        let submissions_by_assignment = request.attachment || {}
-        let assignment_keys = Object.keys(submissions_by_assignment)
-
-        chrome.storage.local.set({
-            'submissionsByAssignment': submissions_by_assignment
-        }, () => {
-            console.log(`Stored submissionsByAssignment with ${assignment_keys.length} keys`)
-        })
-
-        // Keep single-submission payload in sync for legacy context-menu flow.
-        if (assignment_keys.length > 0) {
-            let first_key = assignment_keys[0]
-            let first_submissions = submissions_by_assignment[first_key] || []
-
-            chrome.storage.local.set({
-                'submissions': first_submissions
-            }, () => {
-                console.log(`Updated legacy submissions with ${first_submissions.length} entries from assignment ${first_key}`)
-            })
-
-            if (first_submissions.length > 0) {
-                chrome.storage.local.get(['assignments']).then((result) => {
-                    let assignments = result.assignments || []
-                    if (assignments.length > 0) {
-                        setupContextMenu(assignments, first_submissions)
-                    }
-                })
-            }
+    if (request.from === 'sidepanel.js' && request.title === 'clear_private_session_data') {
+        if (!isTrustedSidePanelSender(sender)) {
+            sendResponse({ ok: false, error: 'Untrusted clear request.' })
+            return false
         }
-
-        sendResponse(`Stored bulk submissions for ${assignment_keys.length} assignments`)
-    }
-
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "checking_for_assignments") {
-        console.log('Background received a message from popup.js: ' + request.body);
-        bg_get_assignments()
-        .then((assignments) => {
-            console.log('bg_get_assignments returned assignments:')
-            console.log(assignments)
-            if (assignments == null) {
-                sendResponse(false);
-            } else {
-                sendResponse(assignments);
-            }
-        })
+        void handlePrivateDataClear(sendResponse)
         return true
     }
 
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "checking_for_submissions") {
-        console.log('Background received a message from popup.js: ' + request.body)
-        bg_get_submissions()
-        .then((submissions) => {
-            if (submissions == null) {
-                sendResponse(false)
-            } else {
-                bg_get_assignments().then((assignments) => {
-                    setupContextMenu(assignments, submissions)
-                })
-                getRoundingDecimal().then((roundUpFrom) => {
-                    getMissingPref().then((missingPref) => {
-                        let response = {
-                            'roundUpFrom': roundUpFrom,
-                            'missingPref': missingPref,
-                            'submissions': submissions
-                        }
-                        sendResponse(response)
-                    })
-                    
-                })
-                
-            }
-        })
-        return true
+    if (request.from !== 'synergy.js' || !isTrustedSynergySender(sender)) {
+        return false
     }
 
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "checking_for_submissions_bulk") {
-        bg_get_submissions_by_assignment().then((submissions_by_assignment) => {
-            sendResponse(submissions_by_assignment)
-        })
+    if (request.title === 'gradebook_eligibility_changed') {
+        void handleGradebookEligibilityChanged(request, sender, sendResponse)
         return true
     }
-
-    if (request.from == 'popup.js' && request.to == "background.js" && request.title == "clear_data") {
-        console.log('Background received a message from popup.js: ' + request.body)
-        
-        bg_clear_all().then(() => {
-            sendResponse('Background cleared storage data and removed contextMenus!')
-        })
-        
+    if (request.title === 'inject') {
+        void handleSingleInjection(request, sender, sendResponse)
         return true
     }
-
-    if (request.from == 'synergy.js' && request.to == 'background.js' && request.title == 'inject') {
-        // Process script inject...
-        // console.log(`Received inject request: ${request.injectScript}`);
-        // console.log(`Request contains: ${JSON.stringify(request)}`)
-        // console.log(`Sending tab: ${sender.tab.id}`)
-        chrome.scripting.executeScript({
-            world: 'MAIN',
-            args: [request.score, request.synergy_id, request.row, request.col], // score, sis_number, row_index, col_index
-            target: {tabId: sender.tab.id},
-            func: bg_syn_update
-        }).then(injectionResults => {
-            let successfulResult = null
-            for (const frameResult of injectionResults) {
-                if (frameResult && frameResult.result && frameResult.result.ok) {
-                    successfulResult = frameResult.result
-                    break
-                }
-            }
-            if (!successfulResult) {
-                sendResponse({ ok: false, error: 'Injection completed but no editable score cell was updated.' })
-                return
-            }
-            sendResponse({ ok: true, result: successfulResult })
-        }).catch((e) => {
-            console.log('Injection failed:', e)
-            sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
-        });
+    if (request.title === 'inject_batch') {
+        void handleBatchInjection(request, sender, sendResponse)
         return true
     }
-
-    if (request.from == 'synergy.js' && request.to == 'background.js' && request.title == 'inject_batch') {
-        chrome.scripting.executeScript({
-            world: 'MAIN',
-            args: [Array.isArray(request.updates) ? request.updates : []],
-            target: { tabId: sender.tab.id },
-            func: bg_syn_update_batch
-        }).then((injectionResults) => {
-            let successfulResult = null
-            for (const frameResult of injectionResults) {
-                if (frameResult && frameResult.result && frameResult.result.ok) {
-                    successfulResult = frameResult.result
-                    break
-                }
-            }
-            if (!successfulResult) {
-                sendResponse({ ok: false, error: 'Batch injection completed but no editable score cell was updated.' })
-                return
-            }
-            sendResponse({ ok: true, result: successfulResult })
-        }).catch((e) => {
-            console.log('Batch injection failed:', e)
-            sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
-        })
+    if (request.title === 'get_score_table_preview') {
+        void handleScorePreview(request, sender, sendResponse)
         return true
     }
-
-    if (request.from == 'synergy.js' && request.to == 'background.js' && request.title == 'get_score_table_preview') {
-        chrome.scripting.executeScript({
-            world: 'MAIN',
-            args: [Array.isArray(request.colIndexes) ? request.colIndexes : []],
-            target: { tabId: sender.tab.id },
-            func: bg_syn_get_score_table_preview
-        }).then((injectionResults) => {
-            let successfulResult = null
-            for (const frameResult of injectionResults) {
-                if (frameResult && frameResult.result && frameResult.result.ok) {
-                    successfulResult = frameResult.result
-                    break
-                }
-            }
-            if (!successfulResult) {
-                sendResponse({ ok: false, error: 'Could not inspect visible Synergy score cells.' })
-                return
-            }
-            sendResponse({ ok: true, result: successfulResult })
-        }).catch((e) => {
-            console.log('Score preview inspection failed:', e)
-            sendResponse({ ok: false, error: e && e.message ? e.message : String(e) })
-        })
-        return true
-    }
+    return false
 }
-// listening for events from popup...
+
 if (!chrome.runtime.onMessage.hasListener(mainListener)) {
-    console.log('No runtime listener found, adding ::mainListener:: to runtime.onMessage...')
     chrome.runtime.onMessage.addListener(mainListener)
-} else {
-    console.log('Already have mainListener, not adding additional')
 }
 
 if (!chrome.action.onClicked.hasListener(handleActionClick)) {
@@ -1975,6 +1731,18 @@ if (!chrome.tabs.onUpdated.hasListener(onTabUpdated)) {
     chrome.tabs.onUpdated.addListener(onTabUpdated)
 }
 
+if (!chrome.tabs.onRemoved.hasListener(onTabRemoved)) {
+    chrome.tabs.onRemoved.addListener(onTabRemoved)
+}
+
+if (!chrome.sidePanel.onOpened.hasListener(onSidePanelOpened)) {
+    chrome.sidePanel.onOpened.addListener(onSidePanelOpened)
+}
+
+if (chrome.sidePanel.onClosed && !chrome.sidePanel.onClosed.hasListener(onSidePanelClosed)) {
+    chrome.sidePanel.onClosed.addListener(onSidePanelClosed)
+}
+
 if (!chrome.runtime.onInstalled.hasListener(onRuntimeLifecycle)) {
     chrome.runtime.onInstalled.addListener(onRuntimeLifecycle)
 }
@@ -1983,11 +1751,4 @@ if (!chrome.runtime.onStartup.hasListener(onRuntimeLifecycle)) {
     chrome.runtime.onStartup.addListener(onRuntimeLifecycle)
 }
 
-configureActionForActiveTabs()
-
-addContextListener()
-
-// chrome.runtime.onSuspend.addListener(() => {
-//     console.log('Background knows that unload is coming soon... time to disable contextMenus?')
-//     chrome.ContextMenus.removeAll()
-// })
+onRuntimeLifecycle()

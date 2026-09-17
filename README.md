@@ -3,7 +3,7 @@ Chrome extension to provide copy>paste for BSD teachers from Canvas to Synergy. 
 
 This extension uses the Canvas API to fetch outcome_rollups, assignments, submissions and students from canvas. The extension uses the student data to match student's canvas user_id with their synergy student_id and update all submissions results to include their synergy_id. Submissions results consist of the set of available outcome scores for each student on a given assignment.
 
-Once Canvas data is fetched it is updated and sent to service_worker (background.js) which requests the creation of a contextMenu available when the user clicks into a cell in Synergy gradebook. The context menu allows the user to choose the Academic Learning Target (ALT) from which to enter scores. Paste is scoped to students visible in the current Synergy section and matches records by `synergy_id`; students without a matching Canvas record follow the configured missing-score preference.
+Fetched Canvas data is kept only in Chrome's memory-backed extension session storage and used by the Synergy side panel to match assignments and Academic Learning Targets (ALTs), preview scores, and transfer them into selected gradebook columns. It is removed when Chrome restarts and can be erased immediately with **Clear Private Session Data** in the side panel. Persistent mappings and non-student preferences are retained. Paste is scoped to students visible in the current Synergy section and matches records by `synergy_id`; students without a matching Canvas record follow the configured missing-score preference.
 
 ## Score conversion rules
 
@@ -11,7 +11,7 @@ The Settings page provides fallback rounding, missing-score behavior, and ordere
 
 The default rule, “BSD Skills for Success Grading Conversions,” matches outcome names that start with `SEC.SFS` and converts scores as follows: up to and including 1 is `E`, above 1 through 2 is `G`, above 2 through 3 is `P`, and above 3 is `I`. A numeric zero covered by this rule becomes `E` unless Canvas explicitly marks the record missing.
 
-When no rule matches, the existing decimal-rounding preference is used. Missing or blank Canvas scores can be skipped, entered as the comment `Mi`, or entered as `N`.
+When no rule matches, the existing decimal-rounding preference is used. Missing or blank Canvas scores—and unmatched scores that round to zero—can either be skipped or entered as the comment `Mi`.
 
 # Active Development
 

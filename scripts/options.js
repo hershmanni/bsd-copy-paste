@@ -1,5 +1,11 @@
 let draftConfig = BsdScoreConversion.getDefaultConfig()
 let loadedConfigError = ''
+const autosaveDelayMs = 300
+let autosaveTimer = null
+let autosaveRevision = 0
+let pendingAutosave = null
+let autosaveDrainPromise = null
+let optionsRestored = false
 
 function cloneValue(value) {
     return JSON.parse(JSON.stringify(value))
@@ -70,6 +76,106 @@ function setStatus(message, kind = '') {
         .removeClass('error success')
         .addClass(kind)
         .text(String(message || ''))
+}
+
+function getAutosavePayload(showValidationErrors = true) {
+    if (loadedConfigError) {
+        return {
+            ok: false,
+            error: 'Settings were not saved. Reset to BSD defaults or finish a valid replacement rule first.'
+        }
+    }
+
+    let rawRounding = String($('#amount').val() == null ? '' : $('#amount').val()).trim()
+    let parsedRounding = BsdScoreConversion.parseFiniteNumber(rawRounding)
+    if (!parsedRounding.ok || parsedRounding.value < 0.01 || parsedRounding.value > 0.99) {
+        return {
+            ok: false,
+            error: 'Settings were not saved: the rounding threshold must be between 0.01 and 0.99.'
+        }
+    }
+
+    let validation = validateDraft(showValidationErrors)
+    if (!validation.ok) {
+        return { ok: false, error: `Settings were not saved: ${validation.error}` }
+    }
+
+    let fallback = currentFallbackValues()
+    return {
+        ok: true,
+        config: cloneValue(validation.config),
+        payload: {
+            roundUpFrom: fallback.roundUpFrom,
+            missingPref: fallback.missingPref,
+            [BsdScoreConversion.STORAGE_KEY]: validation.config
+        }
+    }
+}
+
+async function drainAutosaveQueue() {
+    try {
+        while (pendingAutosave) {
+            let { saveRequest, revision } = pendingAutosave
+            pendingAutosave = null
+            try {
+                await chrome.storage.sync.set(saveRequest.payload)
+                if (revision !== autosaveRevision) {
+                    continue
+                }
+                draftConfig = cloneValue(saveRequest.config)
+                setStatus('Settings saved automatically.', 'success')
+            } catch (error) {
+                if (revision !== autosaveRevision) {
+                    continue
+                }
+                setStatus(`Settings were not saved: ${error && error.message ? error.message : String(error)}`, 'error')
+            }
+        }
+    } finally {
+        autosaveDrainPromise = null
+    }
+}
+
+function enqueueAutosave(saveRequest, revision) {
+    pendingAutosave = { saveRequest: saveRequest, revision: revision }
+    if (!autosaveDrainPromise) {
+        autosaveDrainPromise = drainAutosaveQueue()
+    }
+    return autosaveDrainPromise
+}
+
+function scheduleAutosave(immediate = false) {
+    if (!optionsRestored) {
+        return Promise.resolve(false)
+    }
+
+    autosaveRevision += 1
+    let revision = autosaveRevision
+    if (autosaveTimer) {
+        window.clearTimeout(autosaveTimer)
+        autosaveTimer = null
+    }
+
+    let saveRequest = getAutosavePayload(immediate)
+    if (!saveRequest.ok) {
+        if (immediate) {
+            setStatus(saveRequest.error, 'error')
+        } else {
+            setStatus('Finish this change to save it.')
+        }
+        return Promise.resolve(false)
+    }
+
+    setStatus('Saving settings…')
+    if (immediate) {
+        return enqueueAutosave(saveRequest, revision)
+    }
+
+    autosaveTimer = window.setTimeout(() => {
+        autosaveTimer = null
+        enqueueAutosave(saveRequest, revision)
+    }, autosaveDelayMs)
+    return Promise.resolve(true)
 }
 
 function matcherOptions(selected) {
@@ -257,13 +363,13 @@ function currentFallbackValues() {
     }
 }
 
-function validateDraft() {
+function validateDraft(showErrors = true) {
     syncDraftFromDom()
     let result = BsdScoreConversion.validateConfig(draftConfig)
     $('.rule-error').text('')
     if (!result.ok) {
         let match = String(result.error || '').match(/^rules\[(\d+)\]/)
-        if (match) {
+        if (match && showErrors) {
             $(`.rule-card[data-rule-index="${match[1]}"] .rule-error`).text(result.error)
         }
         return result
@@ -272,16 +378,18 @@ function validateDraft() {
     return result
 }
 
-function updateValidationAndPreview() {
+function updateValidationAndPreview(showErrors = true) {
     if (loadedConfigError) {
         $('#rules-warning').text(loadedConfigError)
         $('#preview-result').text(`Cannot preview until the stored rules are repaired: ${loadedConfigError}`)
         return
     }
-    let validation = validateDraft()
+    let validation = validateDraft(showErrors)
     if (!validation.ok) {
-        $('#rules-warning').text(validation.error)
-        $('#preview-result').text(`Cannot preview: ${validation.error}`)
+        $('#rules-warning').text(showErrors ? validation.error : '')
+        $('#preview-result').text(showErrors
+            ? `Cannot preview: ${validation.error}`
+            : 'Finish editing this rule to update the preview.')
         return
     }
     let shadowWarnings = BsdScoreConversion.getShadowWarnings(validation.config)
@@ -322,6 +430,7 @@ function changeConversionType(index, type) {
     syncDraftFromDom()
     draftConfig.rules[index].conversion = defaultConversion(type)
     renderRules()
+    scheduleAutosave(true)
 }
 
 function moveRule(index, offset) {
@@ -333,6 +442,7 @@ function moveRule(index, offset) {
     let [rule] = draftConfig.rules.splice(index, 1)
     draftConfig.rules.splice(destination, 0, rule)
     renderRules()
+    scheduleAutosave(true)
 }
 
 function refreshRuleOrderMetadata() {
@@ -361,7 +471,7 @@ function finishBandReorder(list, startingOrder) {
     refreshBandOrderMetadata(list)
     updateValidationAndPreview()
     if (startingOrder.join('\n') !== endingOrder.join('\n')) {
-        setStatus('Threshold order changed. Save settings to keep this order.')
+        scheduleAutosave(true)
     }
 }
 
@@ -419,7 +529,7 @@ function wireRuleSorting() {
             updateValidationAndPreview()
             let nextOrder = draftConfig.rules.map((rule) => rule.id)
             if (startingOrder.join('\n') !== nextOrder.join('\n')) {
-                setStatus('Rule order changed. Save settings to keep this order.')
+                scheduleAutosave(true)
             }
         }
     })
@@ -437,7 +547,8 @@ function wireRuleEvents() {
         card.toggleClass('rule-disabled', !card.find('.rule-enabled').prop('checked'))
         card.find('.rule-title').text(card.find('.rule-label').val() || `Rule ${index + 1}`)
         updateBandDescriptions()
-        updateValidationAndPreview()
+        updateValidationAndPreview(event.type === 'change')
+        scheduleAutosave(event.type === 'change')
     })
 
     $('#rules-list').on('click', '.move-rule-up', function () {
@@ -450,6 +561,7 @@ function wireRuleEvents() {
         syncDraftFromDom()
         draftConfig.rules.splice(Number($(this).closest('.rule-card').attr('data-rule-index')), 1)
         renderRules()
+        scheduleAutosave(true)
     })
     $('#rules-list').on('click', '.add-band', function () {
         syncDraftFromDom()
@@ -468,6 +580,7 @@ function wireRuleEvents() {
             output: conversion.type === 'continuous_to_discrete_text' ? 'VALUE' : 1
         })
         renderRules()
+        scheduleAutosave(true)
     })
     $('#rules-list').on('click', '.remove-band', function () {
         syncDraftFromDom()
@@ -476,6 +589,7 @@ function wireRuleEvents() {
         let bandIndex = Number($(this).closest('.band-row').attr('data-band-index'))
         draftConfig.rules[ruleIndex].conversion.bands.splice(bandIndex, 1)
         renderRules()
+        scheduleAutosave(true)
     })
     $('#rules-list').on('keydown', '.band-drag-handle', function (event) {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') {
@@ -503,37 +617,6 @@ function wireRuleEvents() {
     })
 }
 
-async function saveOptions() {
-    if (loadedConfigError) {
-        setStatus('Settings were not saved. Use “Reset to BSD defaults” or add a new rule before replacing the invalid stored configuration.', 'error')
-        return
-    }
-    let validation = validateDraft()
-    if (!validation.ok) {
-        setStatus(`Settings were not saved: ${validation.error}`, 'error')
-        updateValidationAndPreview()
-        return
-    }
-    let shadowWarnings = BsdScoreConversion.getShadowWarnings(validation.config)
-    if (shadowWarnings.length > 0 && !window.confirm(`${shadowWarnings.join('\n')}\n\nSave this rule order anyway?`)) {
-        setStatus('Save cancelled so you can reorder the rules.', 'error')
-        return
-    }
-    let fallback = currentFallbackValues()
-    try {
-        await chrome.storage.sync.set({
-            roundUpFrom: fallback.roundUpFrom,
-            missingPref: fallback.missingPref,
-            [BsdScoreConversion.STORAGE_KEY]: validation.config
-        })
-        draftConfig = cloneValue(validation.config)
-        setStatus('Settings saved.', 'success')
-        renderRules()
-    } catch (error) {
-        setStatus(`Settings were not saved: ${error && error.message ? error.message : String(error)}`, 'error')
-    }
-}
-
 async function restoreOptions() {
     let items = await chrome.storage.sync.get([
         'roundUpFrom',
@@ -543,6 +626,7 @@ async function restoreOptions() {
     let rounding = BsdScoreConversion.normalizeRoundUpFrom(items.roundUpFrom, 0.5)
     $('#rounding').slider('value', rounding)
     $('#amount').val(rounding)
+    $('#amount').removeAttr('aria-invalid')
     updateExplanation(rounding)
     let missing = BsdScoreConversion.normalizeMissingPref(items.missingPref, 'skip')
     $(`#missing input[name="missing"][value="${missing}"]`).prop('checked', true)
@@ -556,9 +640,13 @@ async function restoreOptions() {
     } else {
         draftConfig = { schemaVersion: BsdScoreConversion.CONFIG_SCHEMA_VERSION, rules: [] }
         loadedConfigError = result.error
-        setStatus(`Stored conversion rules are invalid and have not been overwritten: ${result.error}. Reset or create valid rules, then save.`, 'error')
+        setStatus(`Stored conversion rules are invalid and have not been overwritten: ${result.error}. Reset or create valid rules; valid changes save automatically.`, 'error')
     }
     renderRules()
+    optionsRestored = true
+    if (!loadedConfigError) {
+        setStatus('Settings save automatically.')
+    }
 }
 
 function wirePageEvents() {
@@ -571,16 +659,34 @@ function wirePageEvents() {
             $('#amount').val(ui.value)
             updateExplanation(ui.value)
             updateValidationAndPreview()
+            scheduleAutosave(false)
+        },
+        stop: () => {
+            scheduleAutosave(true)
         }
     })
 
-    $('#amount').on('input change', () => {
-        let value = BsdScoreConversion.normalizeRoundUpFrom($('#amount').val(), 0.5)
-        $('#rounding').slider('value', value)
+    $('#amount').on('input change', (event) => {
+        let rawValue = String($('#amount').val() == null ? '' : $('#amount').val()).trim()
+        let parsed = BsdScoreConversion.parseFiniteNumber(rawValue)
+        let value = parsed.ok
+            ? BsdScoreConversion.normalizeRoundUpFrom(parsed.value, 0.5)
+            : 0.5
+        let isValid = parsed.ok && parsed.value >= 0.01 && parsed.value <= 0.99
+        if (isValid) {
+            $('#rounding').slider('value', value)
+            $('#amount').removeAttr('aria-invalid')
+        } else if (event.type === 'change') {
+            $('#amount').attr('aria-invalid', 'true')
+        }
         updateExplanation(value)
         updateValidationAndPreview()
+        scheduleAutosave(event.type === 'change')
     })
-    $('#missing').on('change', 'input[name="missing"]', updateValidationAndPreview)
+    $('#missing').on('change', 'input[name="missing"]', () => {
+        updateValidationAndPreview()
+        scheduleAutosave(true)
+    })
     $('#preview-outcome, #preview-score').on('input', updateValidationAndPreview)
 
     $('#add-rule').on('click', () => {
@@ -592,23 +698,35 @@ function wirePageEvents() {
         draftConfig.rules.push(defaultRule())
         loadedConfigError = ''
         renderRules()
+        scheduleAutosave(true)
     })
     $('#reset-rules').on('click', () => {
-        if (!window.confirm('Replace the current draft with the BSD default rule? This is not permanent until you save.')) {
+        if (!window.confirm('Replace the current rules with the BSD defaults and save them immediately?')) {
             return
         }
         draftConfig = BsdScoreConversion.getDefaultConfig()
         loadedConfigError = ''
-        setStatus('BSD defaults loaded. Review them, then save.', '')
         renderRules()
+        scheduleAutosave(true)
     })
-    $('#save').on('click', saveOptions)
 
     if (window.history.length > 1) {
-        $('#back').text('Back').on('click', () => window.history.go(-1))
+        $('#back').text('Back').on('click', async () => {
+            await scheduleAutosave(true)
+            window.history.go(-1)
+        })
     } else {
-        $('#back').text('Close tab').on('click', () => window.close())
+        $('#back').text('Close tab').on('click', async () => {
+            await scheduleAutosave(true)
+            window.close()
+        })
     }
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            scheduleAutosave(true)
+        }
+    })
 
     wireRuleEvents()
     wireRuleSorting()
