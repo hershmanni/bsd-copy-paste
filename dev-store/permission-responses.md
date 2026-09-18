@@ -2,9 +2,28 @@
 
 Prepared September 17, 2026 for BSD Grade Sync, manifest version `1.213`.
 
-These answers cover every field and publishing issue shown in the three screenshots in `helpers/chrome-permission-questions`. Permission responses and the single-purpose response are each below the dashboard's 1,000-character limit. Copy the response text without its Markdown formatting.
+These answers cover the Chrome Web Store fields applicable to the current `1.213` package. Permission responses and the single-purpose response are each below the dashboard's 1,000-character limit.
 
 Answers are based on the current repository. Use the same answers only if the uploaded extension package matches this code. Public support and privacy-policy URLs still need to be supplied and verified.
+
+## Current manifest permission inventory
+
+Version `1.213` requests these API permissions:
+
+| Permission | Required for |
+| --- | --- |
+| `scripting` | Running packaged gradebook integration functions on supported Synergy pages. |
+| `storage` | Session-only private course and student data, persistent non-student mappings/preferences, and synchronized score settings. |
+| `tabs` | Finding the active Canvas and Synergy tabs, checking their URLs, and keeping side-panel actions associated with the correct tab. |
+| `sidePanel` | Showing the mapper beside a verified Synergy gradebook. |
+
+Version `1.213` requests these host permissions:
+
+| Host permission | Required for |
+| --- | --- |
+| `https://*.instructure.com/*` | Fetching educational data from the educator's selected HTTPS Canvas tenant. Runtime validation requires a non-empty subdomain of `instructure.com`. |
+| `https://synergy.beaverton.k12.or.us/*` | Integrating with the district's production Synergy gradebook. |
+| `https://syntrn.beaverton.k12.or.us/*` | Integrating with the district's Synergy training gradebook. |
 
 ## Single purpose
 
@@ -12,13 +31,7 @@ Answers are based on the current repository. Use the same answers only if the up
 
 **Response:** BSD Grade Sync helps Beaverton School District educators transfer Canvas assignment and rubric scores into the corresponding Synergy gradebook cells. Educators can match assignments and learning targets, review scores, apply their selected score-conversion rules, and initiate grade transfers.
 
-## Permission justifications
-
-### activeTab
-
-**Question:** Why does the extension need `activeTab`?
-
-**Response:** Not applicable to the current extension. The `activeTab` permission has been removed. Explicit host permissions for the two supported Synergy sites authorize the packaged scripts used for score previews, transfers, and content-script recovery. Upload a package built from the revised manifest; the dashboard should then stop requiring this justification.
+## Current permission justifications
 
 ### scripting
 
@@ -32,23 +45,11 @@ Answers are based on the current repository. Use the same answers only if the up
 
 **Response:** The extension keeps fetched Canvas course, assignment, student identifier/name, submission, rubric-score, and fetch metadata only in memory-backed `chrome.storage.session` so educators can review and transfer grades without repeatedly downloading unchanged data. Private session data is removed when Chrome restarts or the educator uses the side-panel clear action. Persistent local storage contains non-student mappings and interface preferences; score-conversion and missing-score preferences use Chrome's synchronized settings storage.
 
-### unlimitedStorage
-
-**Question:** Why does the extension need `unlimitedStorage`?
-
-**Response:** Not applicable to the current extension. The `unlimitedStorage` permission has been removed. Private educational records use bounded, memory-backed session storage; the extension evicts inactive course caches or keeps the active course only in the open panel rather than falling back to persistent storage.
-
 ### tabs
 
 **Question:** Why does the extension need `tabs`?
 
 **Response:** The extension reads tab URLs to locate the educator's open Canvas site and determine whether the current Synergy tab is a supported gradebook. It uses that information to choose the correct Canvas address, enable its gradebook side panel, and keep grade-transfer actions associated with the appropriate tab as the educator navigates or switches tabs.
-
-### contextMenus
-
-**Question:** Why does the extension need `contextMenus`?
-
-**Response:** Not applicable to the current extension. The context-menu workflow and `contextMenus` permission have been removed. Upload a package built from the revised manifest; the dashboard should then stop requiring this justification. Do not describe the obsolete menu as a current feature.
 
 ### sidePanel
 
@@ -122,25 +123,25 @@ Use the following selections for the current implementation. Local processing an
 
 ## Data-use certifications
 
-These are publisher attestations. Select each checkbox only if it is true for the submitted extension and the publisher's actual practices.
+The publisher certifies the following statements for the submitted extension.
 
 ### Sale or transfer outside approved use cases
 
 **Question:** Do you certify that you do not sell or transfer user data to third parties outside approved use cases?
 
-**Response:** **Check if true.** Educational data is used for the educator's Canvas-to-Synergy workflow. The inspected application code does not include a developer-operated collection endpoint or advertising/analytics integration. Educator-requested transfers to Synergy support the extension's stated purpose. Chrome may synchronize saved conversion preferences through the educator's browser account.
+**Response:** BSD Grade Sync does not sell or transfer user data to third parties outside approved use cases. Educational data is used only for the educator's Canvas-to-Synergy workflow. The extension does not include a developer-operated collection endpoint or advertising/analytics integration. Educator-requested transfers to Synergy support the extension's stated purpose. Chrome may synchronize saved conversion preferences through the educator's browser account.
 
 ### Use unrelated to the single purpose
 
 **Question:** Do you certify that you do not use or transfer user data for purposes unrelated to the item's single purpose?
 
-**Response:** **Check if true.** The extension uses the data only to fetch, match, review, convert, and transfer educational scores and to preserve non-student settings and mappings needed for that workflow.
+**Response:** BSD Grade Sync does not use or transfer user data for purposes unrelated to its single purpose. The extension uses the data only to fetch, match, review, convert, and transfer educational scores and to preserve non-student settings and mappings needed for that workflow.
 
 ### Creditworthiness or lending
 
 **Question:** Do you certify that you do not use or transfer user data to determine creditworthiness or for lending purposes?
 
-**Response:** **Check if true.** The extension does not use educational data for creditworthiness assessments or lending.
+**Response:** BSD Grade Sync does not use or transfer user data to determine creditworthiness or for lending purposes.
 
 ## Privacy policy URL
 
@@ -162,22 +163,19 @@ The side panel already links to this tutorial, which is a candidate support page
 
 Do not substitute a Canvas or Synergy page requiring authentication for a public support page.
 
-## Publishing issues shown in the first screenshot
+## Current submission responses and actions
 
 | Issue | Response/action |
 | --- | --- |
-| Missing `activeTab` justification | Upload the revised package without `activeTab`; explicit Synergy host permissions replace it. |
-| Missing `contextMenus` justification | Upload the revised package without `contextMenus`; no justification is needed for the current version. |
 | Missing host-permission justification | Paste the host-permission response above, including both Synergy sites. |
 | Missing remote-code justification | Select **No, I am not using remote code** for the inspected implementation. |
 | Missing `scripting` justification | Paste the `scripting` response above. |
 | Missing `sidePanel` justification | Paste the `sidePanel` response above. |
 | Missing `storage` justification | Paste the `storage` response above. |
 | Missing `tabs` justification | Paste the `tabs` response above. |
-| Missing `unlimitedStorage` justification | Upload version `1.213` without `unlimitedStorage`; no current justification is needed. |
 | Support URL is unreachable | Supply and verify a public support URL as described above. |
 | Missing single-purpose description | Paste the single-purpose response above. |
-| Missing data-use compliance certification | Complete the data-category selections and certify all three statements if true. |
+| Missing data-use compliance certification | Complete the data-category selections and certify the three declarative statements above. |
 
 Also supply the privacy-policy URL shown in the third form section. After completing the dashboard fields, click **Save Draft** and recheck the publishing errors.
 
@@ -186,7 +184,7 @@ Also supply the privacy-policy URL shown in the third form section. After comple
 - Screenshot review: all three images in `helpers/chrome-permission-questions`.
 - Repository review: `manifest.json`, `scripts/background.js`, `scripts/private-data.js`, `scripts/sidepanel.js`, `scripts/synergy.js`, `scripts/options.js`, and extension HTML script references.
 - [Chrome Web Store privacy fields](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy): single purpose, permission explanations, data categories, and certifications.
-- [Chrome extension storage quota](https://developer.chrome.com/docs/extensions/reference/api/storage): 10 MiB for local storage without `unlimitedStorage`.
-- [Chrome scripting permissions](https://developer.chrome.com/docs/extensions/reference/api/scripting): programmatic injection requires explicit host access or an `activeTab` grant.
+- [Chrome extension storage API](https://developer.chrome.com/docs/extensions/reference/api/storage): session and persistent extension storage behavior and quotas.
+- [Chrome scripting permissions](https://developer.chrome.com/docs/extensions/reference/api/scripting): programmatic injection and explicit host access requirements.
 - [Chrome guidance on remotely hosted code](https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code): remote executable code differs from fetched data.
 - [Chrome Web Store user-data FAQ](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq): local processing still requires disclosure, and authentication cookies and URLs are covered user data.

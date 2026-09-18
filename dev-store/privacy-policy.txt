@@ -1,20 +1,60 @@
 Privacy Policy for BSD Grade Sync
 
-Last updated: September 17, 2026
+Last updated: September 18, 2026
 
-BSD Grade Sync reads Canvas course, assignment, roster, submission, rubric score, and limited tab URL information to help an educator review and transfer grades to Synergy. It uses the educator's existing browser-authenticated Canvas session. Canvas requests and Synergy grade transfers are limited to the HTTPS sites declared by the extension. The extension does not read or store passwords, authentication tokens, or cookie values.
+What data BSD Grade Sync handles
 
-Student names, student identifiers, grades, submissions, rubric data, Canvas course data, and the selected Canvas site are kept only in Chrome's memory-backed extension session storage. They are removed when Chrome restarts and can be erased immediately with Clear Private Session Data in the side panel. If the session quota is full, private data remains only in the open side panel instead of being saved persistently. Legacy private cache keys are removed from persistent extension storage.
+BSD Grade Sync handles the following information only to help an educator review, match, convert, and transfer grades from Canvas to Synergy:
 
-Non-student mappings and interface preferences may remain in local extension storage. Score-conversion and missing-score preferences may be stored by Chrome Sync and transmitted by Chrome according to the user's browser settings.
+- Student names and Canvas or Synergy student identifiers
+- Grades, submission status, rubric criteria, and rubric scores
+- Canvas course and assignment names and identifiers
+- Synergy gradebook assignments, columns, and existing scores
+- The selected Canvas site and the URLs of open Canvas or supported Synergy tabs
+- Grade-conversion settings, missing-score preferences, course and assignment pairings, column and rubric mappings, manual alignments, exclusions, and interface preferences
 
-BSD Grade Sync does not send student data to an extension-owned server, advertising service, or analytics service. Data is shared only with Canvas and Synergy as necessary for the educator-requested workflow.
+The extension uses the educator's existing browser-authenticated Canvas and Synergy sessions. It does not read or store passwords, authentication tokens, or cookie values.
 
-Your data is
-- Not being sold to third parties, outside of the approved use cases
-- Not being used or transferred for purposes that are unrelated to the item's core functionality
-- Not being used or transferred to determine creditworthiness or for lending purposes
+How the data is used and transmitted
+
+Canvas course, roster, assignment, submission, and rubric-score data is requested only from the educator's selected HTTPS Canvas tenant. Synergy gradebook content is read to identify matching students and destination cells. Scores are sent to Synergy only when the educator requests a transfer.
+
+BSD Grade Sync does not send student data to an extension-owned server, advertising service, or analytics service. Data is exchanged only with Canvas and Synergy as necessary for the educator-requested workflow. Non-student score-conversion and missing-score preferences may be transmitted by Chrome Sync according to the educator's Chrome account and browser settings.
+
+What data is stored and for how long
+
+Private educational data: Student names, student identifiers, grades, submissions, rubric data, Canvas course and assignment data, fetch metadata, and the selected Canvas site are stored only in Chrome's in-memory extension session storage. This data is retained only for the current extension/browser session. Chrome clears it when the extension is disabled, reloaded, or updated, and when Chrome restarts. The educator may delete it sooner with Clear Private Session Data in the side panel. If the session-storage quota is unavailable, private data remains only in the open side panel's memory and is discarded when that panel is closed or reloaded.
+
+Persistent local data: Non-student course and assignment pairings, column and rubric mappings, manual alignments, exclusions, and interface preferences are stored locally in the educator's Chrome profile. They remain until changed, cleared, or the extension is removed.
+
+Synchronized preference data: Grade-conversion rules, rounding settings, and missing-score preferences may be stored in Chrome Sync. They remain until changed, cleared, or the extension is removed and may appear on other Chrome installations signed in to the same account with extension synchronization enabled.
+
+Legacy versions may have placed private cache data in persistent extension storage. The current extension removes those legacy private cache keys during initialization and when Clear Private Session Data is used.
+
+Encryption and access controls
+
+Data transmitted between the extension and Canvas or Synergy is encrypted in transit using HTTPS/TLS. The extension rejects non-HTTPS Canvas addresses and limits communication to the Canvas and Synergy hosts declared by the extension.
+
+BSD Grade Sync does not apply separate application-level encryption to data stored by Chrome. Private educational data is instead kept only in Chrome's in-memory session storage, and the extension restricts its Chrome storage areas to trusted extension contexts. Student records are not written to persistent local or synchronized storage. Persistent mappings and preferences may receive additional device, profile, or Chrome Sync protections configured by Chrome, the operating system, the educator, or the educator's organization; BSD Grade Sync does not control or guarantee those protections.
+
+How to delete data
+
+- To delete private educational data immediately while keeping the extension installed, select Clear Private Session Data at the bottom of the side panel. Restarting Chrome, disabling or reloading the extension, or installing an extension update also clears the session data.
+- To delete all data managed by BSD Grade Sync, remove the extension in Chrome's Manage Extensions page. Removal clears the extension's session, local, and synchronized storage. If the extension is installed in multiple Chrome profiles that do not share the same synchronized account, remove it from each profile.
+- Clearing ordinary browsing history or browser cache does not clear persistent extension storage.
+
+Removing BSD Grade Sync deletes data stored by the extension. It does not delete records maintained by Canvas or Synergy, including grades already transferred at the educator's request. Requests to delete records held by those services must be directed to the school district or the applicable service administrator.
+
+Data-use commitments
+
+BSD Grade Sync does not sell or transfer user data to third parties outside approved use cases. It does not use or transfer user data for purposes unrelated to its grade-transfer function. It does not use or transfer user data to determine creditworthiness or for lending purposes.
 
 BSD Grade Sync follows the Chrome Web Store User Data Policy, including its Limited Use requirements.
+
+Changes to this policy
+
+This policy will be updated when the extension's data practices change. The updated policy will show a revised date.
+
+Contact
 
 Privacy questions: helpdesk@beaverton.k12.or.us
