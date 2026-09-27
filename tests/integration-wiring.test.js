@@ -196,13 +196,14 @@ test('shared score conversion engine can be loaded repeatedly without replacing 
     assert.equal(context.BsdScoreConversion, firstApi)
 })
 
-test('paste and preview consumers both use the shared prepared-row pipeline', () => {
+test('side panel prepares minimal paste payloads and preview uses the same conversion pipeline', () => {
     let synergy = read('scripts/synergy.js')
     let sidepanel = read('scripts/sidepanel.js')
-    assert.ok(synergy.includes('BsdScoreConversion.preparePasteRows({'))
     assert.ok(sidepanel.includes('BsdScoreConversion.preparePasteRows({'))
-    assert.ok(synergy.includes('request.settingsSnapshot'))
-    assert.ok(sidepanel.includes('settingsSnapshot: mapperState.settingsSnapshot'))
+    assert.equal(synergy.includes('BsdScoreConversion.preparePasteRows({'), false)
+    assert.equal(synergy.includes('request.settingsSnapshot'), false)
+    assert.ok(sidepanel.includes('updates: updates'))
+    assert.ok(synergy.includes('updates.every(isValidPreparedUpdate)'))
 })
 
 test('score table shows the prepared Synergy score for mapped students', () => {
@@ -388,7 +389,7 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.equal(harness.events.sidePanelOpened.listeners.length, 1)
 
     await harness.events.sidePanelOpened.listeners[0]({ windowId: 7, tabId: 11 })
-    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], 11)
+    assert.equal(harness.sessionStore['gradeSync.panel.open.7'], 11)
 
     let canvasTab = { id: 22, windowId: 7, url: 'https://example.instructure.com/courses/1' }
     harness.tabsById.set(canvasTab.id, canvasTab)
@@ -396,7 +397,7 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.equal(harness.calls.closed.some((options) => options.tabId === 11), false)
     assert.ok(harness.calls.panelOptions.some((options) => options.tabId === canvasTab.id && options.enabled === false))
     assert.ok(harness.calls.popups.some((options) => options.tabId === canvasTab.id && options.popup === 'popup_info.html'))
-    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], 11)
+    assert.equal(harness.sessionStore['gradeSync.panel.open.7'], 11)
 
     let synergyTab = {
         id: 33,
@@ -426,7 +427,7 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.equal(Object.keys(eligibilityResponse).length, 1)
     assert.ok(harness.calls.closed.some((options) => options.tabId === synergyTab.id))
     assert.ok(harness.calls.panelOptions.some((options) => options.tabId === synergyTab.id && options.enabled === false))
-    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.panel.open.7'], undefined)
 
     let manifest = JSON.parse(read('manifest.json'))
     assert.equal(manifest.minimum_chrome_version, '141')
@@ -469,9 +470,9 @@ test('clearing private session data preserves mappings and synchronized settings
         synergyColumnMappings: [{ col_index: '4' }]
     })
     await harness.chrome.storage.session.set({
-        'bsd.private.v1.catalog': { generation: 0, courseIds: ['123'] },
-        'bsd.private.v1.course.123': { generation: 0, courseId: '123' },
-        'bsdOpenSidePanelTab.7': 11
+        'gradeSync.private.v1.catalog': { generation: 0, courseIds: ['123'] },
+        'gradeSync.private.v1.course.123': { generation: 0, courseId: '123' },
+        'gradeSync.panel.open.7': 11
     })
     assert.equal(harness.chrome.contextMenus, undefined)
     let response = await new Promise((resolve) => {
@@ -488,10 +489,10 @@ test('clearing private session data preserves mappings and synchronized settings
     assert.equal(localStore.assignments, undefined)
     assert.equal(localStore.submissions, undefined)
     assert.deepEqual(localStore.synergyColumnMappings, [{ col_index: '4' }])
-    assert.equal(harness.sessionStore['bsd.private.v1.catalog'], undefined)
-    assert.equal(harness.sessionStore['bsd.private.v1.course.123'], undefined)
-    assert.equal(harness.sessionStore['bsd.private.v1.generation'], 1)
-    assert.equal(harness.sessionStore['bsdOpenSidePanelTab.7'], 11)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.catalog'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.course.123'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.generation'], 1)
+    assert.equal(harness.sessionStore['gradeSync.panel.open.7'], 11)
     assert.equal(harness.syncStore.roundUpFrom, 0.5)
     assert.equal(harness.syncStore.missingPref, 'skip')
 })
@@ -500,7 +501,7 @@ test('private-data clearing rejects messages that are not from the side panel', 
     let harness = loadBackgroundHarness()
     await flushAsyncWork()
     await harness.chrome.storage.session.set({
-        'bsd.private.v1.catalog': { generation: 0, courseIds: ['synthetic-course'] }
+        'gradeSync.private.v1.catalog': { generation: 0, courseIds: ['synthetic-course'] }
     })
 
     let response = await new Promise((resolve) => {
@@ -513,5 +514,25 @@ test('private-data clearing rejects messages that are not from the side panel', 
         assert.equal(pending, false)
     })
     assert.equal(response.ok, false)
-    assert.ok(harness.sessionStore['bsd.private.v1.catalog'])
+    assert.ok(harness.sessionStore['gradeSync.private.v1.catalog'])
+})
+
+test('private cache clears only after the final side panel closes', async () => {
+    let harness = loadBackgroundHarness()
+    await flushAsyncWork()
+    await harness.events.sidePanelOpened.listeners[0]({ windowId: 7, tabId: 11 })
+    await harness.events.sidePanelOpened.listeners[0]({ windowId: 8, tabId: 22 })
+    await harness.chrome.storage.session.set({
+        'gradeSync.private.v1.catalog': { generation: 0, courseIds: ['synthetic-course'] },
+        'gradeSync.private.v1.course.synthetic-course': { generation: 0, courseId: 'synthetic-course' }
+    })
+
+    await harness.events.sidePanelClosed.listeners[0]({ windowId: 7, tabId: 11 })
+    assert.ok(harness.sessionStore['gradeSync.private.v1.catalog'])
+    assert.equal(harness.sessionStore['gradeSync.panel.open.8'], 22)
+
+    await harness.events.sidePanelClosed.listeners[0]({ windowId: 8, tabId: 22 })
+    assert.equal(harness.sessionStore['gradeSync.private.v1.catalog'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.course.synthetic-course'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.generation'], 1)
 })

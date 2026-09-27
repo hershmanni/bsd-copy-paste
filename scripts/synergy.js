@@ -626,93 +626,55 @@ function getVisibleSynergyColumns() {
     return columns
 }
 
-async function paste_scores_to_column(submissions, column_index, rubricId, outcomeName, settingsSnapshot) {
+async function pastePreparedUpdatesToColumn(updates, target) {
     let synergy_scores_table = getSynergyScoresTable()
     if (!synergy_scores_table || synergy_scores_table.length === 0) {
         throw new Error('Synergy score table not found.')
     }
 
-    let col_index = column_index
-    if (!col_index) {
-        let doc = getFrameDocument()
-        col_index = $(doc.activeElement).closest('td').attr('aria-colindex')
+    let col_index = String(target.colIndex || '')
+    let currentColumn = getVisibleSynergyColumns().find((column) => String(column.col_index || '') === col_index)
+    if (
+        !currentColumn ||
+        String(currentColumn.header_id || '') !== String(target.headerId || '') ||
+        normalizeHeaderText(currentColumn.assignment_label || '') !== normalizeHeaderText(target.assignmentLabel || '') ||
+        normalizeHeaderText(currentColumn.alt_label || '') !== normalizeHeaderText(target.altLabel || '')
+    ) {
+        throw new Error('The selected Synergy column changed before the transfer began.')
     }
 
-    if (!col_index) {
-        throw new Error('Could not determine target Synergy column.')
-    }
-
-    let visibleSynergyIds = []
     let rowIndexByStudentId = {}
+    let duplicateStudentIds = new Set()
     synergy_scores_table.find('span.student-perm-id').each((_, element) => {
         let thisId = String($(element).text() || '').trim()
-        visibleSynergyIds.push(thisId)
-        if (thisId && !rowIndexByStudentId[thisId]) {
-            rowIndexByStudentId[thisId] = String($(element).closest('tr').attr('aria-rowindex') || '')
+        if (!thisId) {
+            return
         }
+        if (rowIndexByStudentId[thisId]) {
+            duplicateStudentIds.add(thisId)
+            return
+        }
+        rowIndexByStudentId[thisId] = String($(element).closest('tr').attr('aria-rowindex') || '')
     })
 
-    let prepared = BsdScoreConversion.preparePasteRows({
-        visibleSynergyIds: visibleSynergyIds,
-        submissions: submissions,
-        rubricId: rubricId,
-        outcomeName: outcomeName,
-        snapshot: settingsSnapshot
-    })
-    if (!prepared.ok) {
-        throw new Error(`Score conversion blocked: ${prepared.error}`)
-    }
-
-    let matched = 0
     let pushed = 0
-    let skippedTarget = 0
     let skippedIdentical = 0
-    let skippedNoCanvasMatch = 0
-    let skippedNoPasteValue = 0
     let failedInjection = 0
-    let filledNoCanvasMatch = 0
-    let invalidScore = 0
-    let ambiguousId = 0
+    let outOfScope = 0
     let pendingInjections = []
 
-    prepared.rows.forEach((preparedRow) => {
-        let id = preparedRow.synergyId
-        let result = preparedRow.result
-        if (result.status === 'error') {
-            skippedTarget++
-            invalidScore++
-            if (String(result.reason || '').toLowerCase().includes('duplicate') || String(result.reason || '').toLowerCase().includes('multiple')) {
-                ambiguousId++
-            }
-            return
+    updates.forEach((update) => {
+        let id = String(update.synergy_id || '').trim()
+        if (duplicateStudentIds.has(id)) {
+            throw new Error('A duplicate visible Synergy student ID blocked the transfer.')
         }
-        if (result.status === 'skip') {
-            skippedTarget++
-            if (preparedRow.synthesized) {
-                skippedNoCanvasMatch++
-            } else {
-                skippedNoPasteValue++
-            }
-            return
-        }
-        matched++
-        if (preparedRow.synthesized) {
-            filledNoCanvasMatch++
-        }
-
         let row_index = rowIndexByStudentId[id]
-
         if (!row_index) {
-            skippedTarget++
-            failedInjection++
+            outOfScope++
             return
         }
-
         pendingInjections.push({
-            score: result.value,
-            late: Boolean(preparedRow.scoreRecord && preparedRow.scoreRecord.late),
-            excused: Boolean(preparedRow.scoreRecord && preparedRow.scoreRecord.excused),
-            missing: Boolean(preparedRow.scoreRecord && preparedRow.scoreRecord.missing),
+            score: update.score,
             synergy_id: id,
             row: row_index,
             col: String(col_index)
@@ -730,9 +692,6 @@ async function paste_scores_to_column(submissions, column_index, rubricId, outco
                 from: 'synergy.js',
                 title: 'inject',
                 score: injection.score,
-                late: injection.late,
-                excused: injection.excused,
-                missing: injection.missing,
                 synergy_id: injection.synergy_id,
                 row: injection.row,
                 col: injection.col
@@ -789,35 +748,20 @@ async function paste_scores_to_column(submissions, column_index, rubricId, outco
             pushed += Math.max(0, updatedCount)
             skippedIdentical += Math.max(0, skippedIdenticalCount)
             failedInjection += Math.max(0, failedCount)
-            skippedTarget += Math.max(0, failedCount)
         } catch (e) {
             console.warn('SYNERGY_BATCH_INJECTION_FALLBACK')
             let fallbackResult = await runSequentialInjectionFallback(pendingInjections)
             pushed += fallbackResult.pushed
             skippedIdentical += fallbackResult.skipped_identical
             failedInjection += fallbackResult.failed
-            skippedTarget += fallbackResult.failed
         }
     }
 
     return {
-        target_total: prepared.summary.visibleStudents,
-        matched: matched,
         pushed: pushed,
-        skipped: skippedTarget,
-        skipped_target: skippedTarget,
         skipped_identical: skippedIdentical,
-        skipped_no_canvas_match: skippedNoCanvasMatch,
-        skipped_no_paste_value: skippedNoPasteValue,
-        user_skipped: prepared.summary.skip,
         failed_injection: failedInjection,
-        filled_no_canvas_match: filledNoCanvasMatch,
-        out_of_scope_scores: prepared.summary.outOfScopeSubmissions,
-        synthetic_missing: prepared.summary.synthesized,
-        invalid_score: invalidScore,
-        invalid_value: Math.max(0, invalidScore - ambiguousId),
-        ambiguous_id: ambiguousId,
-        blank_student_ids: prepared.summary.blankVisibleIds + prepared.summary.blankSubmissionIds,
+        out_of_scope_scores: outOfScope,
         col_index: String(col_index)
     }
 }
@@ -839,68 +783,43 @@ function isTrustedMessageSource(request, sender) {
     return false
 }
 
-function isValidRubricAssessment(value) {
-    if (value == null) return true
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-
-    let rubricIds = Object.keys(value)
-    if (rubricIds.length > 100) return false
-    return rubricIds.every((rubricId) => {
-        let criterion = value[rubricId]
-        if (!rubricId || rubricId.length > 256 || !criterion || typeof criterion !== 'object' || Array.isArray(criterion)) {
-            return false
-        }
-        if (!Object.prototype.hasOwnProperty.call(criterion, 'points')) return true
-        let points = criterion.points
-        return points == null || ((typeof points === 'number' || typeof points === 'string') && String(points).length <= 64)
-    })
-}
-
-function isValidPasteSubmission(submission) {
+function isValidPreparedUpdate(update) {
     return Boolean(
-        submission && typeof submission === 'object' && !Array.isArray(submission) &&
-        String(submission.synergy_id || '').length > 0 && String(submission.synergy_id || '').length <= 128 &&
-        typeof submission.excused === 'boolean' &&
-        typeof submission.late === 'boolean' &&
-        typeof submission.missing === 'boolean' &&
-        isValidRubricAssessment(submission.rubric_assessment)
+        update && typeof update === 'object' && !Array.isArray(update) &&
+        Object.keys(update).every((key) => ['synergy_id', 'score'].includes(key)) &&
+        String(update.synergy_id || '').length > 0 && String(update.synergy_id || '').length <= 128 &&
+        typeof update.score === 'string' &&
+        String(update.score).length <= 64
     )
 }
 
 function isValidPasteRequest(request) {
-    let mapping = request && request.mapping
-    let target = request && request.target
-    let submissions = request && request.submissions
-    if (!mapping || typeof mapping !== 'object' || !target || typeof target !== 'object') {
+    let operation = request && request.operation
+    let target = operation && operation.target
+    let updates = operation && operation.updates
+    if (!operation || typeof operation !== 'object' || !target || typeof target !== 'object') {
         return false
     }
-    if (!Array.isArray(submissions) || submissions.length === 0 || submissions.length > 2000) {
+    if (!Array.isArray(updates) || updates.length > 2000) {
         return false
     }
-    let colIndex = String(mapping.col_index || '')
-    let assignmentId = String(mapping.assignment_id || '')
-    let rubricId = String(mapping.rubric_id || '')
-    let targetAssignmentId = String(target.assignmentId || '')
-    let targetRubricId = String(target.rubricId || '')
-    let outcomeName = BsdScoreConversion.normalizeOutcomeName(mapping.outcome_name)
-    let targetOutcomeName = BsdScoreConversion.normalizeOutcomeName(target.outcomeName)
+    if (
+        !Object.keys(operation).every((key) => ['id', 'generation', 'courseDisplay', 'target', 'updates'].includes(key)) ||
+        !Object.keys(target).every((key) => ['colIndex', 'headerId', 'assignmentLabel', 'altLabel'].includes(key)) ||
+        !updates.every(isValidPreparedUpdate) ||
+        new Set(updates.map((update) => String(update.synergy_id))).size !== updates.length
+    ) {
+        return false
+    }
     return Boolean(
-        /^\d{1,5}$/.test(colIndex) &&
-        assignmentId && assignmentId.length <= 128 && assignmentId === targetAssignmentId &&
-        rubricId && rubricId.length <= 256 && rubricId === targetRubricId &&
-        outcomeName && outcomeName.length <= 512 && outcomeName === targetOutcomeName &&
-        submissions.every(isValidPasteSubmission)
+        String(operation.id || '').length > 0 && String(operation.id || '').length <= 128 &&
+        Number.isSafeInteger(operation.generation) && operation.generation >= 0 &&
+        String(operation.courseDisplay || '').length > 0 && String(operation.courseDisplay || '').length <= 512 &&
+        /^\d{1,5}$/.test(String(target.colIndex || '')) &&
+        String(target.headerId || '').length <= 512 &&
+        String(target.assignmentLabel || '').length > 0 && String(target.assignmentLabel || '').length <= 512 &&
+        String(target.altLabel || '').length > 0 && String(target.altLabel || '').length <= 512
     )
-}
-
-function normalizePasteSubmissions(submissions) {
-    return submissions.map((submission) => ({
-        synergy_id: String(submission.synergy_id || ''),
-        excused: Boolean(submission.excused),
-        late: Boolean(submission.late),
-        missing: Boolean(submission.missing),
-        rubric_assessment: submission.rubric_assessment
-    }))
 }
 
 function myListener(request, sender, sendResponse) {
@@ -1012,20 +931,21 @@ function myListener(request, sender, sendResponse) {
                 if (!isValidPasteRequest(request)) {
                     throw new Error('Paste request was invalid or too large.')
                 }
-
-                let snapshotResult = BsdScoreConversion.validateSettingsSnapshot(request.settingsSnapshot)
-                if (!snapshotResult.ok) {
-                    throw new Error(`Score conversion settings are invalid: ${snapshotResult.error}`)
+                let operation = request.operation
+                let currentCourseDisplay = normalizeHeaderText(getSynergyFocusDisplayString())
+                if (currentCourseDisplay !== normalizeHeaderText(operation.courseDisplay)) {
+                    throw new Error('The active Synergy course changed before the transfer began.')
                 }
-                let mapping = request.mapping
-                let target = request.target
-                let result = await paste_scores_to_column(
-                    normalizePasteSubmissions(request.submissions),
-                    String(mapping.col_index),
-                    String(target.rubricId),
-                    BsdScoreConversion.normalizeOutcomeName(target.outcomeName),
-                    snapshotResult.snapshot
-                )
+                let updates = operation.updates.map((update) => ({
+                    synergy_id: String(update.synergy_id || ''),
+                    score: update.score
+                }))
+                let result
+                try {
+                    result = await pastePreparedUpdatesToColumn(updates, operation.target)
+                } finally {
+                    updates.splice(0, updates.length)
+                }
                 sendResponse({
                     ok: true,
                     result: result

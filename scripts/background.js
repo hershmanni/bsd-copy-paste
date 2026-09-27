@@ -2,7 +2,7 @@ importScripts('private-data.js', 'score-conversion.js')
 
 const ACTION_POPUP_INFO = 'popup_info.html'
 const SIDEPANEL_PATH = 'sidepanel.html'
-const OPEN_SIDEPANEL_TAB_KEY_PREFIX = 'bsdOpenSidePanelTab.'
+const OPEN_SIDEPANEL_TAB_KEY_PREFIX = 'gradeSync.panel.open.'
 
 function isSynergyUrl(url) {
     return Boolean(
@@ -132,16 +132,34 @@ async function trackOpenSidePanel(info) {
 
 async function clearTrackedOpenSidePanel(windowId, expectedTabId = null) {
     if (!Number.isInteger(windowId)) {
-        return
+        return false
     }
     let key = getOpenSidePanelStorageKey(windowId)
     if (expectedTabId != null) {
         let trackedTabId = await getTrackedOpenSidePanelTab(windowId)
         if (trackedTabId !== expectedTabId) {
-            return
+            return false
         }
     }
     await chrome.storage.session.remove(key)
+    return true
+}
+
+async function clearPrivateDataWhenNoPanelsRemain() {
+    let stored = await chrome.storage.session.get(null)
+    let hasOpenPanel = Object.keys(stored).some((key) => key.startsWith(OPEN_SIDEPANEL_TAB_KEY_PREFIX))
+    if (!hasOpenPanel) {
+        await BsdPrivateData.clearPrivateData()
+    }
+}
+
+async function finishSidePanelClose(windowId, expectedTabId = null) {
+    let removed = await clearTrackedOpenSidePanel(windowId, expectedTabId)
+    if (!removed) {
+        return false
+    }
+    await clearPrivateDataWhenNoPanelsRemain()
+    return true
 }
 
 async function closeSidePanelForTab(tabId, windowId) {
@@ -161,7 +179,7 @@ async function closeSidePanelForTab(tabId, windowId) {
             console.warn('SIDE_PANEL_TAB_CLOSE_FAILED')
         }
     } finally {
-        await clearTrackedOpenSidePanel(windowId, tabId)
+        await finishSidePanelClose(windowId, tabId)
     }
 }
 
@@ -262,7 +280,7 @@ async function onTabUpdated(tabId, changeInfo, tab) {
 
 async function onTabRemoved(tabId, removeInfo) {
     try {
-        await clearTrackedOpenSidePanel(removeInfo && removeInfo.windowId, tabId)
+        await finishSidePanelClose(removeInfo && removeInfo.windowId, tabId)
     } catch (e) {
         console.warn('SIDE_PANEL_TAB_STATE_CLEAR_FAILED')
     }
@@ -278,7 +296,7 @@ async function onSidePanelOpened(info) {
 
 async function onSidePanelClosed(info) {
     try {
-        await clearTrackedOpenSidePanel(info && info.windowId, info && info.tabId)
+        await finishSidePanelClose(info && info.windowId, info && info.tabId)
     } catch (e) {
         console.warn('SIDE_PANEL_CLOSE_STATE_CLEAR_FAILED')
     }

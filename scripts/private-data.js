@@ -2,7 +2,7 @@
     'use strict'
 
     const VERSION = 1
-    const KEY_PREFIX = 'bsd.private.v1.'
+    const KEY_PREFIX = 'gradeSync.private.v1.'
     const CATALOG_KEY = `${KEY_PREFIX}catalog`
     const GENERATION_KEY = `${KEY_PREFIX}generation`
     const COURSE_KEY_PREFIX = `${KEY_PREFIX}course.`
@@ -16,6 +16,10 @@
         'canvasSubmissionSyncByCourse',
         'canvasBaseUrl',
         'canvasCourseId'
+    ])
+    const LEGACY_SESSION_PREFIXES = Object.freeze([
+        'bsd.private.v1.',
+        'bsdOpenSidePanelTab.'
     ])
 
     function asObject(value) {
@@ -52,6 +56,16 @@
 
     async function purgeLegacyLocalData() {
         await chrome.storage.local.remove(LEGACY_PRIVATE_KEYS)
+    }
+
+    async function purgeLegacySessionData() {
+        let stored = await chrome.storage.session.get(null)
+        let keys = Object.keys(stored).filter((key) => {
+            return LEGACY_SESSION_PREFIXES.some((prefix) => key.startsWith(prefix))
+        })
+        if (keys.length > 0) {
+            await chrome.storage.session.remove(keys)
+        }
     }
 
     async function getGeneration() {
@@ -274,6 +288,7 @@
     async function initialize() {
         await configureTrustedAccess()
         await purgeLegacyLocalData()
+        await purgeLegacySessionData()
         return await ensureGeneration()
     }
 
@@ -284,8 +299,10 @@
         GENERATION_KEY,
         COURSE_KEY_PREFIX,
         LEGACY_PRIVATE_KEYS,
+        LEGACY_SESSION_PREFIXES,
         configureTrustedAccess,
         purgeLegacyLocalData,
+        purgeLegacySessionData,
         getGeneration,
         initialize,
         readCatalog,

@@ -1,14 +1,14 @@
 # Chrome Web Store permission questions and responses
 
-Prepared September 17, 2026 for BSD Grade Sync, manifest version `1.213`.
+Prepared September 27, 2026 for BSD Grade Sync, manifest version `1.214`.
 
-These answers cover the Chrome Web Store fields applicable to the current `1.213` package. Permission responses and the single-purpose response are each below the dashboard's 1,000-character limit.
+These answers cover the Chrome Web Store fields applicable to the current `1.214` package. Permission responses and the single-purpose response are each below the dashboard's 1,000-character limit.
 
 Answers are based on the current repository. Use the same answers only if the uploaded extension package matches this code. Public support and privacy-policy URLs still need to be supplied and verified.
 
 ## Current manifest permission inventory
 
-Version `1.213` requests these API permissions:
+Version `1.214` requests these API permissions:
 
 | Permission | Required for |
 | --- | --- |
@@ -17,7 +17,7 @@ Version `1.213` requests these API permissions:
 | `tabs` | Finding the active Canvas and Synergy tabs, checking their URLs, and keeping side-panel actions associated with the correct tab. |
 | `sidePanel` | Showing the mapper beside a verified Synergy gradebook. |
 
-Version `1.213` requests these host permissions:
+Version `1.214` requests these host permissions:
 
 | Host permission | Required for |
 | --- | --- |
@@ -43,7 +43,7 @@ Version `1.213` requests these host permissions:
 
 **Question:** Why does the extension need `storage`?
 
-**Response:** The extension keeps fetched Canvas course, assignment, student identifier/name, submission, rubric-score, and fetch metadata only in memory-backed `chrome.storage.session` so educators can review and transfer grades without repeatedly downloading unchanged data. Private session data is removed when Chrome restarts or the educator uses the side-panel clear action. Persistent local storage contains non-student mappings and interface preferences; score-conversion and missing-score preferences use Chrome's synchronized settings storage.
+**Response:** The extension keeps fetched Canvas course, assignment, student identifier/name, submission, rubric-score, and fetch metadata only in memory-backed `chrome.storage.session` so educators can review and transfer grades without repeatedly downloading unchanged data while a panel is open. Private session data is removed when the final Grade Sync side panel closes, when Chrome restarts, or when the educator uses the side-panel clear action. Persistent local storage contains non-student mappings and interface preferences; score-conversion and missing-score preferences use Chrome's synchronized settings storage.
 
 ### tabs
 
@@ -87,7 +87,7 @@ Use the following selections for the current implementation. Local processing an
 
 ### Personally identifiable information
 
-**Response:** **Check.** The extension reads student names and Canvas/Synergy identifiers to match scores to the correct students and display review information. These records are kept only in memory-backed extension session storage and are cleared on Chrome restart or explicit clearing.
+**Response:** **Check.** The extension reads student names and Canvas/Synergy identifiers to match scores to the correct students and display review information. These records are kept only in memory-backed extension session storage and are cleared when the final side panel closes, on Chrome restart, or by explicit clearing.
 
 ### Health information
 

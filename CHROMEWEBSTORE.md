@@ -1,11 +1,11 @@
 # BSD Grade Sync Chrome Web Store metadata
 
-Last updated: September 18, 2026.
+Last updated: September 27, 2026.
 
 ## Listing
 
 - Name: BSD Grade Sync.
-- Current manifest version: `1.213`.
+- Current manifest version: `1.214`.
 - Short description: Copy grades from Canvas to Synergy!
 - Single purpose: Help Beaverton School District educators review, convert, and transfer Canvas assignment and rubric scores into the corresponding Synergy gradebook cells.
 
@@ -15,7 +15,7 @@ Last updated: September 18, 2026.
 
 Current permissions: `scripting`, `storage`, `tabs`, and `sidePanel`. Host access covers `https://*.instructure.com/*`, `https://synergy.beaverton.k12.or.us/*`, and `https://syntrn.beaverton.k12.or.us/*`. Synergy content scripts also match the district production and training sites. Explicit Synergy host access replaces `activeTab`. The obsolete `contextMenus` and `unlimitedStorage` permissions have been removed.
 
-The extension keeps educational records only in memory-backed extension session storage, uses the existing Canvas browser session, and supports educator-requested transfers to Synergy. Session records disappear when the extension is disabled, reloaded, or updated and when Chrome restarts; they can also be cleared immediately from the side panel. Persistent local storage contains non-student mappings and preferences; conversion settings use Chrome synchronized storage. HTTPS/TLS protects Canvas and Synergy transmissions, but the extension does not add application-level encryption at rest. The implementation sends no student records to an extension-owned server or analytics service and executes packaged code rather than remotely hosted code.
+The extension keeps educational records only in memory-backed extension session storage, uses the existing Canvas browser session, and supports educator-requested transfers to Synergy. Session records disappear when the final Grade Sync side panel closes, when the extension is disabled, reloaded, or updated, and when Chrome restarts; they can also be cleared immediately from the side panel. Persistent local storage contains non-student mappings and preferences; conversion settings use Chrome synchronized storage. HTTPS/TLS protects Canvas and Synergy transmissions, but the extension does not add application-level encryption at rest. Transfer messages contain only the current Synergy destination context and prepared score updates keyed by Synergy ID. The implementation sends no student records to an extension-owned server or analytics service and executes packaged code rather than remotely hosted code.
 
 ## Publishing readiness
 
@@ -25,6 +25,7 @@ Public support and privacy-policy URLs still require verification. Explicit host
 
 ## Version history
 
+- `1.214` — September 27, 2026 — Added final-panel private-cache deletion, minimized one-operation paste payloads, renamed internal privacy storage namespaces, and strengthened destination/student validation.
 - `1.213` — September 17, 2026 — Moved private Canvas/student records to session-only storage, secured Canvas transport and extension messages, added explicit private-data clearing, removed `unlimitedStorage`, and removed unused legacy popup/DataTables assets.
 - `1.212` — September 15, 2026 — Draft: Bumped the manifest version for the current extension changes, removed obsolete context menus, and replaced `activeTab` with explicit host access for the two supported Synergy sites.
 

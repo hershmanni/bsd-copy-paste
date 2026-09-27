@@ -1,6 +1,6 @@
 Privacy Policy for BSD Grade Sync
 
-Last updated: September 18, 2026
+Last updated: September 27, 2026
 
 What data BSD Grade Sync handles
 
@@ -17,13 +17,13 @@ The extension uses the educator's existing browser-authenticated Canvas and Syne
 
 How the data is used and transmitted
 
-Canvas course, roster, assignment, submission, and rubric-score data is requested only from the educator's selected HTTPS Canvas tenant. Synergy gradebook content is read to identify matching students and destination cells. Scores are sent to Synergy only when the educator requests a transfer.
+Canvas course, roster, assignment, submission, and rubric-score data is requested only from the educator's selected HTTPS Canvas tenant. Synergy gradebook content is read to identify matching students and destination cells. Scores are sent to Synergy only when the educator requests a transfer. Each extension transfer message is limited to a one-operation identifier, current Synergy course and destination-column identity, and final score updates keyed by Synergy student identifier. Student names, Canvas identifiers, rubric assessments, and conversion settings are not included in that transfer message.
 
 BSD Grade Sync does not send student data to an extension-owned server, advertising service, or analytics service. Data is exchanged only with Canvas and Synergy as necessary for the educator-requested workflow. Non-student score-conversion and missing-score preferences may be transmitted by Chrome Sync according to the educator's Chrome account and browser settings.
 
 What data is stored and for how long
 
-Private educational data: Student names, student identifiers, grades, submissions, rubric data, Canvas course and assignment data, fetch metadata, and the selected Canvas site are stored only in Chrome's in-memory extension session storage. This data is retained only for the current extension/browser session. Chrome clears it when the extension is disabled, reloaded, or updated, and when Chrome restarts. The educator may delete it sooner with Clear Private Session Data in the side panel. If the session-storage quota is unavailable, private data remains only in the open side panel's memory and is discarded when that panel is closed or reloaded.
+Private educational data: Student names, student identifiers, grades, submissions, rubric data, Canvas course and assignment data, fetch metadata, and the selected Canvas site are stored only in Chrome's in-memory extension session storage. The extension deletes this private cache when the final Grade Sync side panel closes. Chrome also clears it when the extension is disabled, reloaded, or updated, and when Chrome restarts. The educator may delete it sooner with Clear Private Session Data in any open side panel. If the session-storage quota is unavailable, private data remains only in an open side panel's memory and is discarded when that panel closes or reloads.
 
 Persistent local data: Non-student course and assignment pairings, column and rubric mappings, manual alignments, exclusions, and interface preferences are stored locally in the educator's Chrome profile. They remain until changed, cleared, or the extension is removed.
 
@@ -39,7 +39,7 @@ BSD Grade Sync does not apply separate application-level encryption to data stor
 
 How to delete data
 
-- To delete private educational data immediately while keeping the extension installed, select Clear Private Session Data at the bottom of the side panel. Restarting Chrome, disabling or reloading the extension, or installing an extension update also clears the session data.
+- To delete private educational data immediately while keeping the extension installed, select Clear Private Session Data at the bottom of the side panel. Closing the final Grade Sync side panel, restarting Chrome, disabling or reloading the extension, or installing an extension update also clears the session data.
 - To delete all data managed by BSD Grade Sync, remove the extension in Chrome's Manage Extensions page. Removal clears the extension's session, local, and synchronized storage. If the extension is installed in multiple Chrome profiles that do not share the same synchronized account, remove it from each profile.
 - Clearing ordinary browsing history or browser cache does not clear persistent extension storage.
 

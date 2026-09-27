@@ -60,6 +60,7 @@ let clipboardCopyWarningShown = false
 let clipboardCopyTooltipHideTimer = null
 let pasteAllToastHideTimer = null
 let canvasCacheTrimmedForQuota = false
+let transferOperationCounter = 0
 let canvasFetchProgressState = {
     total: 0,
     fetched: 0,
@@ -802,49 +803,126 @@ async function requestSynergyPaste(tabId, mapping) {
     if (!mapperState.settingsSnapshot) {
         throw new Error(`Score conversion settings are invalid: ${mapperState.settingsError || 'Open Settings and review the rules.'}`)
     }
+    let operationGeneration = mapperState.privacyGeneration
+    let currentGeneration = await BsdPrivateData.getGeneration()
+    if (currentGeneration !== operationGeneration) {
+        throw new Error('Private session data changed. Refresh before pasting.')
+    }
+    let expectedCourseKey = mapperState.synergyCourseKey
+    let context = await requestSynergyMapperContext(tabId)
+    let currentCourseDisplay = normalizeSynergyCourseDisplay(context.focusDisplayString)
+    let currentCourseKey = buildSynergyCourseKeyFromDisplay(currentCourseDisplay)
+    if (!expectedCourseKey || currentCourseKey !== expectedCourseKey) {
+        throw new Error('The active Synergy course changed. Refresh mappings before pasting.')
+    }
+    let currentColumns = Array.isArray(context.columns) ? context.columns : []
+    let currentColumn = currentColumns.find((column) => String(column.col_index || '') === String(mapping.col_index || ''))
+    if (!currentColumn) {
+        throw new Error('The mapped Synergy column is no longer visible. Refresh before pasting.')
+    }
+    let expectedHeaderId = String(mapping.synergy_header_id || '')
+    if (expectedHeaderId && expectedHeaderId !== String(currentColumn.header_id || '')) {
+        throw new Error('The mapped Synergy column changed. Refresh before pasting.')
+    }
+    let expectedAssignmentLabel = cleanSynergyAssignmentLabel(mapping.synergy_assignment || '')
+    let currentAssignmentLabel = cleanSynergyAssignmentLabel(currentColumn.assignment_label || '')
+    let expectedAltLabel = normalizeSynergyCourseDisplay(mapping.synergy_alt || '')
+    let currentAltLabel = normalizeSynergyCourseDisplay(currentColumn.alt_label || '')
+    if (
+        (expectedAssignmentLabel && expectedAssignmentLabel !== currentAssignmentLabel) ||
+        (expectedAltLabel && expectedAltLabel !== currentAltLabel)
+    ) {
+        throw new Error('The mapped Synergy column labels changed. Refresh before pasting.')
+    }
     let assignment = getAssignmentById(mapperState.assignments, mapping.assignment_id)
     let rubric = assignment ? getRubrics(assignment).find((item) => String(item.id) === String(mapping.rubric_id)) : null
     if (!rubric) {
         throw new Error('Mapped Canvas target was not found. Refresh and try again.')
     }
-    let operationMapping = {
-        col_index: String(mapping.col_index || ''),
-        assignment_id: String(mapping.assignment_id || ''),
-        rubric_id: String(mapping.rubric_id || ''),
-        outcome_name: BsdScoreConversion.normalizeOutcomeName(rubric.alt_code)
-    }
+    let settingsSnapshot = mapperState.settingsSnapshot
+    let outcomeName = BsdScoreConversion.normalizeOutcomeName(rubric.alt_code)
     let submissions = compactSubmissionsForCache(
         mapperState.submissionsByAssignment[String(mapping.assignment_id)] || []
-    ).map((submission) => ({
-        synergy_id: String(submission.synergy_id || ''),
-        excused: Boolean(submission.excused),
-        late: Boolean(submission.late),
-        missing: Boolean(submission.missing),
-        rubric_assessment: submission.rubric_assessment
-    }))
+    )
     if (submissions.length === 0) {
         throw new Error('No fetched submissions for selected assignment.')
     }
-    let response = await sendMessageToTab(tabId, {
-        from: 'sidepanel.js',
-        to: 'synergy.js',
-        title: 'paste_mapping',
-        mapping: operationMapping,
-        target: {
-            assignmentId: String(assignment.id || ''),
-            rubricId: String(rubric.id || ''),
-            outcomeName: operationMapping.outcome_name
-        },
+    let visibleSynergyIds = Array.isArray(context.studentIds)
+        ? context.studentIds.map((id) => normalizeSynergyId(id)).filter(Boolean)
+        : []
+    let prepared = BsdScoreConversion.preparePasteRows({
+        visibleSynergyIds: visibleSynergyIds,
         submissions: submissions,
-        settingsSnapshot: mapperState.settingsSnapshot
+        rubricId: String(rubric.id || ''),
+        outcomeName: outcomeName,
+        snapshot: settingsSnapshot
     })
+    if (!prepared.ok) {
+        throw new Error(`Score conversion blocked: ${prepared.error}`)
+    }
+    currentGeneration = await BsdPrivateData.getGeneration()
+    if (currentGeneration !== operationGeneration) {
+        throw new Error('Private session data changed. Refresh before pasting.')
+    }
+
+    let summary = {
+        target_total: prepared.summary.visibleStudents,
+        matched: prepared.summary.paste,
+        skipped: prepared.summary.skip + prepared.summary.error,
+        skipped_target: prepared.summary.skip + prepared.summary.error,
+        skipped_no_canvas_match: prepared.rows.filter((row) => row.result.status === 'skip' && row.synthesized).length,
+        skipped_no_paste_value: prepared.rows.filter((row) => row.result.status === 'skip' && !row.synthesized).length,
+        user_skipped: prepared.summary.skip,
+        filled_no_canvas_match: prepared.rows.filter((row) => row.result.status === 'paste' && row.synthesized).length,
+        out_of_scope_scores: prepared.summary.outOfScopeSubmissions,
+        synthetic_missing: prepared.summary.synthesized,
+        invalid_score: prepared.summary.error,
+        ambiguous_id: prepared.rows.filter((row) => {
+            let reason = String(row.result && row.result.reason || '').toLowerCase()
+            return row.result.status === 'error' && (reason.includes('duplicate') || reason.includes('multiple'))
+        }).length,
+        blank_student_ids: prepared.summary.blankVisibleIds + prepared.summary.blankSubmissionIds,
+        col_index: String(currentColumn.col_index || '')
+    }
+    summary.invalid_value = Math.max(0, summary.invalid_score - summary.ambiguous_id)
+
+    let updates = prepared.rows
+        .filter((row) => row.result.status === 'paste')
+        .map((row) => ({
+            synergy_id: String(row.synergyId || ''),
+            score: row.result.value
+        }))
+    let operation = {
+        id: `${Date.now()}-${++transferOperationCounter}`,
+        generation: operationGeneration,
+        courseDisplay: currentCourseDisplay,
+        target: {
+            colIndex: String(currentColumn.col_index || ''),
+            headerId: String(currentColumn.header_id || ''),
+            assignmentLabel: String(currentColumn.assignment_label || ''),
+            altLabel: String(currentColumn.alt_label || '')
+        },
+        updates: updates
+    }
+    let response
+    try {
+        response = await sendMessageToTab(tabId, {
+            from: 'sidepanel.js',
+            to: 'synergy.js',
+            title: 'paste_mapping',
+            operation: operation
+        })
+    } finally {
+        updates.splice(0, updates.length)
+        operation.updates = []
+    }
 
     if (!response || response.ok !== true) {
         let err = response && response.error ? response.error : 'Synergy paste request failed.'
         throw new Error(err)
     }
 
-    return response.result || {}
+    return { ...summary, ...(response.result || {}) }
 }
 
 function formatPasteResultSummary(result, prefix = 'Done') {
@@ -7125,7 +7203,7 @@ function wireUiEvents() {
         } catch (e) {
             setMapperStatus('Private session data could not be cleared. Try again.', true)
         } finally {
-            button.prop('disabled', false).text('Clear Private Session Data')
+            button.prop('disabled', false).text('Clear Private Session Data').trigger('focus')
         }
     })
 }

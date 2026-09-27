@@ -55,6 +55,11 @@ test('private repository purges legacy local data and restricts every storage ar
             submissions: [{ synergy_id: 'private-id' }],
             canvasCourses: [{ id: 'private-course' }],
             synergyColumnMappings: [{ col_index: '4' }]
+        },
+        session: {
+            'bsd.private.v1.catalog': { courseIds: ['legacy-course'] },
+            'bsdOpenSidePanelTab.7': 11,
+            'unrelated.session.setting': true
         }
     })
 
@@ -65,6 +70,10 @@ test('private repository purges legacy local data and restricts every storage ar
     assert.equal(harness.local.submissions, undefined)
     assert.equal(harness.local.canvasCourses, undefined)
     assert.deepEqual(harness.local.synergyColumnMappings, [{ col_index: '4' }])
+    assert.equal(harness.api.KEY_PREFIX, 'gradeSync.private.v1.')
+    assert.equal(harness.session['bsd.private.v1.catalog'], undefined)
+    assert.equal(harness.session['bsdOpenSidePanelTab.7'], undefined)
+    assert.equal(harness.session['unrelated.session.setting'], true)
     assert.equal(harness.session[harness.api.GENERATION_KEY], 0)
 })
 
@@ -194,7 +203,7 @@ test('extension wiring excludes legacy popup assets and persistent student cache
     let sidepanelHtml = read('sidepanel.html')
     let zipScript = read('get-zip.sh')
 
-    assert.equal(manifest.version, '1.213')
+    assert.equal(manifest.version, '1.214')
     assert.equal(manifest.permissions.includes('unlimitedStorage'), false)
     assert.equal(manifest.action.default_popup, 'popup_info.html')
     assert.deepEqual(manifest.host_permissions.filter((value) => value.includes('instructure.com')), [
@@ -226,9 +235,12 @@ test('extension wiring excludes legacy popup assets and persistent student cache
     assert.equal(pasteRequestSource.includes('short_name'), false)
     assert.equal(pasteRequestSource.includes('canvas_id'), false)
     assert.ok(pasteRequestSource.includes('synergy_id:'))
+    assert.equal(pasteRequestSource.includes('rubric_assessment'), false)
+    assert.equal(pasteRequestSource.includes('settingsSnapshot:'), false)
     assert.ok(synergy.includes("sender.url === chrome.runtime.getURL('sidepanel.html')"))
-    assert.ok(synergy.includes('submissions.every(isValidPasteSubmission)'))
-    assert.ok(sidepanel.includes('submissions: submissions'))
+    assert.ok(synergy.includes('updates.every(isValidPreparedUpdate)'))
+    assert.equal(synergy.includes('normalizePasteSubmissions'), false)
+    assert.ok(sidepanel.includes('operation: operation'))
     assert.ok(sidepanel.includes('target: {'))
     assert.ok(sidepanel.includes("cache: 'no-store'"))
     assert.ok(sidepanel.includes("redirect: 'error'"))

@@ -4,6 +4,13 @@ User-facing release notes reconstructed from manifest history in this repo.
 
 Versions `1.206` and `1.207` do not appear in git history.
 
+## 1.214 - 2026-09-27
+
+- Delete private student, course, assignment, submission, and Canvas-session data automatically when the final Grade Sync side panel closes while preserving non-student mappings and preferences.
+- Rename private cache and panel-lifecycle storage keys to the product-neutral `gradeSync` namespace and purge the former session namespaces without migrating sensitive data.
+- Minimize paste messages to current Synergy course/column identity and final score updates keyed by Synergy ID; Canvas IDs, student names, rubric assessments, and conversion settings remain outside the content-script payload.
+- Revalidate the current Synergy context immediately before writing and reject changed columns or ambiguous visible student IDs.
+
 ## 1.213 - 2026-09-17
 
 - Replaced `activeTab` with explicit host permissions for the district Synergy production and training sites so score previews and transfers can run without a temporary tab-access grant.
