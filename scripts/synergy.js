@@ -145,11 +145,15 @@ function startSynergyGradebookEligibilityMonitor() {
     let state = {
         lastFingerprint: '',
         scheduled: false,
+        pendingIneligibleFingerprint: '',
+        pendingIneligibleSince: 0,
         observedDocuments: new Map()
     }
     globalThis.__bsdGradebookEligibilityMonitorState = state
 
-    let scheduleEligibilityCheck = () => {
+    const ineligibleStabilityMs = 1000
+
+    let scheduleEligibilityCheck = (delayMs = 50) => {
         if (state.scheduled) {
             return
         }
@@ -159,6 +163,24 @@ function startSynergyGradebookEligibilityMonitor() {
             refreshObservedDocuments()
             let check = checkSynergyGradebookPage()
             let fingerprint = `${check.eligible ? 'eligible' : 'ineligible'}:${check.reason}`
+
+            if (check.eligible) {
+                state.pendingIneligibleFingerprint = ''
+                state.pendingIneligibleSince = 0
+            } else {
+                let now = Date.now()
+                if (state.pendingIneligibleFingerprint !== fingerprint) {
+                    state.pendingIneligibleFingerprint = fingerprint
+                    state.pendingIneligibleSince = now
+                }
+
+                let elapsed = Math.max(0, now - state.pendingIneligibleSince)
+                if (elapsed < ineligibleStabilityMs) {
+                    scheduleEligibilityCheck(ineligibleStabilityMs - elapsed)
+                    return
+                }
+            }
+
             if (fingerprint === state.lastFingerprint) {
                 return
             }
@@ -174,7 +196,7 @@ function startSynergyGradebookEligibilityMonitor() {
             } catch (e) {
                 // The service worker or extension may be reloading.
             }
-        }, 50)
+        }, Math.max(0, typeof delayMs === 'number' ? delayMs : 50))
     }
 
     let observeDocument = (doc) => {

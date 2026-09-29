@@ -4,6 +4,13 @@ User-facing release notes reconstructed from manifest history in this repo.
 
 Versions `1.206` and `1.207` do not appear in git history.
 
+## 1.215 - 2026-09-28
+
+- Keep mappings and fetched records available through transient Synergy gradebook refreshes, clearing private session records only after the final Grade Sync side panel actually closes.
+- Recognize Synergy's stored `0.49` representation of the `Mi` missing mark so every mapped standard is updated or cleared correctly.
+- Include Synergy's excused status in score previews and comparisons so transfers clear stale excused assignments instead of incorrectly skipping them as unchanged.
+- Restore keyboard focus before closing the score-review modal so hidden content never retains focus.
+
 ## 1.214 - 2026-09-27
 
 - Delete private student, course, assignment, submission, and Canvas-session data automatically when the final Grade Sync side panel closes while preserving non-student mappings and preferences.

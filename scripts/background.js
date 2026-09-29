@@ -164,23 +164,24 @@ async function finishSidePanelClose(windowId, expectedTabId = null) {
 
 async function closeSidePanelForTab(tabId, windowId) {
     if (!Number.isInteger(tabId) || !chrome.sidePanel || !chrome.sidePanel.close) {
-        return
+        return false
     }
     try {
         await chrome.sidePanel.close({ tabId: tabId })
+        return true
     } catch (e) {
         if (Number.isInteger(windowId)) {
             try {
                 await chrome.sidePanel.close({ windowId: windowId })
+                return true
             } catch (windowError) {
                 console.warn('SIDE_PANEL_WINDOW_CLOSE_FAILED')
             }
         } else {
             console.warn('SIDE_PANEL_TAB_CLOSE_FAILED')
         }
-    } finally {
-        await finishSidePanelClose(windowId, tabId)
     }
+    return false
 }
 
 async function applyGradebookEligibilityToTab(tab, eligible) {
@@ -332,20 +333,26 @@ async function onRuntimeLifecycle() {
 
 function bg_syn_update(score, synergy_id, row_index, col_index) {
     function normalizeScoreEntryValue(value) {
-        let normalized = String(value == null ? '' : value)
+        let tokens = String(value == null ? '' : value)
             .replace(/\s+/g, ' ')
             .trim()
             .toUpperCase()
-
-        if (!normalized) {
-            return ''
-        }
-
-        return normalized
             .split(' ')
             .filter(Boolean)
             .filter((token) => token !== '!' && token !== '!EX')
-            .join(' ')
+
+        // Synergy persists the Mi comment's assignment value as a 0.49 score.
+        if (tokens.length === 2 && tokens.includes('MI')) {
+            let scoreToken = tokens.find((token) => token !== 'MI')
+            if (
+                /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(scoreToken) &&
+                Math.abs(Number(scoreToken) - 0.49) < 1e-9
+            ) {
+                return 'MI'
+            }
+        }
+
+        return tokens.join(' ')
     }
 
     function normalizeDisplayText(value) {
@@ -353,6 +360,14 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
             .replace(/\u00a0/g, ' ')
             .replace(/\s+/g, ' ')
             .trim()
+    }
+
+    function isMiSentinelScore(value) {
+        let normalized = normalizeDisplayText(value)
+        return (
+            /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized) &&
+            Math.abs(Number(normalized) - 0.49) < 1e-9
+        )
     }
 
     function getHeaderTemplateType(headerCell) {
@@ -624,18 +639,83 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
         return normalizeDisplayText(commentNode ? commentNode.textContent || '' : '')
     }
 
-    function getCurrentCompositeDisplayValue(targetCell, targetRow, targetColIndex, commentColByScoreCol) {
+    function getCellExcusedState(targetCell) {
+        return Boolean(targetCell && targetCell.querySelector('.cell-flag.excused'))
+    }
+
+    function getCurrentScoreEntry(targetCell, targetRow, targetColIndex, commentColByScoreCol) {
         let scoreValue = getCellScoreDisplayValue(targetCell)
         let commentValue = ''
+        let excused = getCellExcusedState(targetCell)
         let commentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
         if (commentColIndex && targetRow) {
             let commentCell = targetRow.querySelector(`td[aria-colindex="${commentColIndex}"]`)
             commentValue = getCellCommentDisplayValue(commentCell)
+            excused = excused || getCellExcusedState(commentCell)
         } else {
             commentValue = getCellCommentDisplayValue(targetCell)
         }
 
-        return normalizeDisplayText([scoreValue, commentValue].filter(Boolean).join(' '))
+        return {
+            score: scoreValue,
+            comment: commentValue,
+            excused: excused
+        }
+    }
+
+    function scoreEntryValuesMatch(currentEntry, nextValue) {
+        let currentValue = normalizeDisplayText(
+            [currentEntry.score, currentEntry.comment, currentEntry.excused ? 'ex' : ''].filter(Boolean).join(' ')
+        )
+        let currentNormalized = normalizeScoreEntryValue(currentValue)
+        let nextNormalized = normalizeScoreEntryValue(nextValue)
+
+        // The assignment Cmt cell is shared by all standards. Mi in that cell
+        // is only identical when this target standard also stores the 0.49 score.
+        if (nextNormalized === 'MI' && !isMiSentinelScore(currentEntry.score)) {
+            return false
+        }
+
+        return currentNormalized === nextNormalized
+    }
+
+    function writeInputValue(input, nextValue) {
+        input.value = nextValue
+        let EventCtor = (input.ownerDocument && input.ownerDocument.defaultView && input.ownerDocument.defaultView.Event) || Event
+        input.dispatchEvent(new EventCtor('input', { bubbles: true }))
+        input.dispatchEvent(new EventCtor('change', { bubbles: true }))
+        input.blur()
+    }
+
+    function clearCompanionMiAssignment(targetCell, targetRow, targetColIndex, nextValue, commentColByScoreCol) {
+        if (normalizeScoreEntryValue(nextValue) === 'MI') {
+            return false
+        }
+
+        let commentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
+        if (!commentColIndex || !targetRow) {
+            return false
+        }
+
+        let commentCell = targetRow.querySelector(`td[aria-colindex="${commentColIndex}"]`)
+        if (!commentCell) {
+            return false
+        }
+
+        let currentScore = getCellScoreDisplayValue(targetCell)
+        let currentComment = getCellCommentDisplayValue(commentCell).toUpperCase()
+        if (currentComment !== 'MI' && !isMiSentinelScore(currentScore)) {
+            return false
+        }
+
+        let commentWrap = commentCell.querySelector('div.asgn-cell-wrap')
+        if (!commentWrap) {
+            return false
+        }
+
+        let commentInput = getEditableScoreInput(commentWrap, commentColIndex)
+        writeInputValue(commentInput, '! !ex')
+        return true
     }
 
     function applyScoreValue(targetCell, targetRow, nextScore, targetColIndex, commentColByScoreCol) {
@@ -645,27 +725,33 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
         }
 
         let nextValue = nextScore == null ? '' : String(nextScore)
-        let displayValue = getCurrentCompositeDisplayValue(targetCell, targetRow, targetColIndex, commentColByScoreCol)
+        let currentEntry = getCurrentScoreEntry(targetCell, targetRow, targetColIndex, commentColByScoreCol)
 
-        if (normalizeScoreEntryValue(displayValue) === normalizeScoreEntryValue(nextValue)) {
+        if (scoreEntryValuesMatch(currentEntry, nextValue)) {
             return {
                 updated: false,
                 skipped_identical: true
             }
         }
 
+        clearCompanionMiAssignment(targetCell, targetRow, targetColIndex, nextValue, commentColByScoreCol)
+
         let input = getEditableScoreInput(cellWrap, targetColIndex)
-        let currentValue = normalizeDisplayText(input.value || '')
+        currentEntry = {
+            score: normalizeDisplayText(input.value || ''),
+            comment: '',
+            excused: getCellExcusedState(targetCell)
+        }
         let currentCommentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
         if (currentCommentColIndex && targetRow) {
             let commentCell = targetRow.querySelector(`td[aria-colindex="${currentCommentColIndex}"]`)
-            let commentValue = getCellCommentDisplayValue(commentCell)
-            currentValue = normalizeDisplayText([currentValue, commentValue].filter(Boolean).join(' '))
+            currentEntry.comment = getCellCommentDisplayValue(commentCell)
+            currentEntry.excused = currentEntry.excused || getCellExcusedState(commentCell)
         } else {
-            currentValue = normalizeDisplayText([currentValue, getCellCommentDisplayValue(targetCell)].filter(Boolean).join(' '))
+            currentEntry.comment = getCellCommentDisplayValue(targetCell)
         }
 
-        if (normalizeScoreEntryValue(currentValue) === normalizeScoreEntryValue(nextValue)) {
+        if (scoreEntryValuesMatch(currentEntry, nextValue)) {
             input.blur()
             return {
                 updated: false,
@@ -673,10 +759,7 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
             }
         }
 
-        input.value = nextValue
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        input.dispatchEvent(new Event('change', { bubbles: true }))
-        input.blur()
+        writeInputValue(input, nextValue)
 
         return {
             updated: true,
@@ -758,20 +841,26 @@ function bg_syn_update(score, synergy_id, row_index, col_index) {
 
 function bg_syn_update_batch(updates) {
     function normalizeScoreEntryValue(value) {
-        let normalized = String(value == null ? '' : value)
+        let tokens = String(value == null ? '' : value)
             .replace(/\s+/g, ' ')
             .trim()
             .toUpperCase()
-
-        if (!normalized) {
-            return ''
-        }
-
-        return normalized
             .split(' ')
             .filter(Boolean)
             .filter((token) => token !== '!' && token !== '!EX')
-            .join(' ')
+
+        // Synergy persists the Mi comment's assignment value as a 0.49 score.
+        if (tokens.length === 2 && tokens.includes('MI')) {
+            let scoreToken = tokens.find((token) => token !== 'MI')
+            if (
+                /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(scoreToken) &&
+                Math.abs(Number(scoreToken) - 0.49) < 1e-9
+            ) {
+                return 'MI'
+            }
+        }
+
+        return tokens.join(' ')
     }
 
     function normalizeDisplayText(value) {
@@ -779,6 +868,14 @@ function bg_syn_update_batch(updates) {
             .replace(/\u00a0/g, ' ')
             .replace(/\s+/g, ' ')
             .trim()
+    }
+
+    function isMiSentinelScore(value) {
+        let normalized = normalizeDisplayText(value)
+        return (
+            /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized) &&
+            Math.abs(Number(normalized) - 0.49) < 1e-9
+        )
     }
 
     function getHeaderTemplateType(headerCell) {
@@ -1050,48 +1147,135 @@ function bg_syn_update_batch(updates) {
         return normalizeDisplayText(commentNode ? commentNode.textContent || '' : '')
     }
 
-    function getCurrentCompositeDisplayValue(targetCell, targetRow, targetColIndex, commentColByScoreCol) {
+    function getCellExcusedState(targetCell) {
+        return Boolean(targetCell && targetCell.querySelector('.cell-flag.excused'))
+    }
+
+    function getCurrentScoreEntry(targetCell, targetRow, targetColIndex, commentColByScoreCol) {
         let scoreValue = getCellScoreDisplayValue(targetCell)
         let commentValue = ''
+        let excused = getCellExcusedState(targetCell)
         let commentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
         if (commentColIndex && targetRow) {
             let commentCell = targetRow.querySelector(`td[aria-colindex="${commentColIndex}"]`)
             commentValue = getCellCommentDisplayValue(commentCell)
+            excused = excused || getCellExcusedState(commentCell)
         } else {
             commentValue = getCellCommentDisplayValue(targetCell)
         }
 
-        return normalizeDisplayText([scoreValue, commentValue].filter(Boolean).join(' '))
+        return {
+            score: scoreValue,
+            comment: commentValue,
+            excused: excused
+        }
     }
 
-    function applyScoreValue(targetCell, targetRow, nextScore, targetColIndex, commentColByScoreCol) {
+    function scoreEntryValuesMatch(currentEntry, nextValue) {
+        let currentValue = normalizeDisplayText(
+            [currentEntry.score, currentEntry.comment, currentEntry.excused ? 'ex' : ''].filter(Boolean).join(' ')
+        )
+        let currentNormalized = normalizeScoreEntryValue(currentValue)
+        let nextNormalized = normalizeScoreEntryValue(nextValue)
+
+        // The assignment Cmt cell is shared by all standards. Mi in that cell
+        // is only identical when this target standard also stores the 0.49 score.
+        if (nextNormalized === 'MI' && !isMiSentinelScore(currentEntry.score)) {
+            return false
+        }
+
+        return currentNormalized === nextNormalized
+    }
+
+    function writeInputValue(input, nextValue) {
+        input.value = nextValue
+        let EventCtor = (input.ownerDocument && input.ownerDocument.defaultView && input.ownerDocument.defaultView.Event) || Event
+        input.dispatchEvent(new EventCtor('input', { bubbles: true }))
+        input.dispatchEvent(new EventCtor('change', { bubbles: true }))
+        input.blur()
+    }
+
+    function clearCompanionMiAssignment(targetCell, targetRow, targetColIndex, nextValue, commentColByScoreCol, clearedCompanionCells) {
+        if (normalizeScoreEntryValue(nextValue) === 'MI') {
+            return false
+        }
+
+        let commentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
+        if (!commentColIndex || !targetRow) {
+            return false
+        }
+
+        let currentScore = getCellScoreDisplayValue(targetCell)
+        let commentCell = targetRow.querySelector(`td[aria-colindex="${commentColIndex}"]`)
+        if (!commentCell) {
+            return false
+        }
+
+        let currentComment = getCellCommentDisplayValue(commentCell).toUpperCase()
+        if (currentComment !== 'MI' && !isMiSentinelScore(currentScore)) {
+            return false
+        }
+
+        let rowIndex = String(targetRow.getAttribute('aria-rowindex') || '')
+        let companionKey = `${rowIndex}:${commentColIndex}`
+        if (clearedCompanionCells && clearedCompanionCells.has(companionKey)) {
+            return false
+        }
+
+        let commentWrap = commentCell.querySelector('div.asgn-cell-wrap')
+        if (!commentWrap) {
+            return false
+        }
+
+        let commentInput = getEditableScoreInput(commentWrap, commentColIndex)
+        writeInputValue(commentInput, '! !ex')
+        if (clearedCompanionCells) {
+            clearedCompanionCells.add(companionKey)
+        }
+        return true
+    }
+
+    function applyScoreValue(targetCell, targetRow, nextScore, targetColIndex, commentColByScoreCol, clearedCompanionCells) {
         let cellWrap = targetCell.querySelector('div.asgn-cell-wrap')
         if (!cellWrap) {
             throw new Error(`Column ${targetColIndex} is not a score-entry cell.`)
         }
 
         let nextValue = nextScore == null ? '' : String(nextScore)
-        let displayValue = getCurrentCompositeDisplayValue(targetCell, targetRow, targetColIndex, commentColByScoreCol)
+        let currentEntry = getCurrentScoreEntry(targetCell, targetRow, targetColIndex, commentColByScoreCol)
 
-        if (normalizeScoreEntryValue(displayValue) === normalizeScoreEntryValue(nextValue)) {
+        if (scoreEntryValuesMatch(currentEntry, nextValue)) {
             return {
                 updated: false,
                 skipped_identical: true
             }
         }
 
+        clearCompanionMiAssignment(
+            targetCell,
+            targetRow,
+            targetColIndex,
+            nextValue,
+            commentColByScoreCol,
+            clearedCompanionCells
+        )
+
         let input = getEditableScoreInput(cellWrap, targetColIndex)
-        let currentValue = normalizeDisplayText(input.value || '')
+        currentEntry = {
+            score: normalizeDisplayText(input.value || ''),
+            comment: '',
+            excused: getCellExcusedState(targetCell)
+        }
         let currentCommentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
         if (currentCommentColIndex && targetRow) {
             let commentCell = targetRow.querySelector(`td[aria-colindex="${currentCommentColIndex}"]`)
-            let commentValue = getCellCommentDisplayValue(commentCell)
-            currentValue = normalizeDisplayText([currentValue, commentValue].filter(Boolean).join(' '))
+            currentEntry.comment = getCellCommentDisplayValue(commentCell)
+            currentEntry.excused = currentEntry.excused || getCellExcusedState(commentCell)
         } else {
-            currentValue = normalizeDisplayText([currentValue, getCellCommentDisplayValue(targetCell)].filter(Boolean).join(' '))
+            currentEntry.comment = getCellCommentDisplayValue(targetCell)
         }
 
-        if (normalizeScoreEntryValue(currentValue) === normalizeScoreEntryValue(nextValue)) {
+        if (scoreEntryValuesMatch(currentEntry, nextValue)) {
             input.blur()
             return {
                 updated: false,
@@ -1099,10 +1283,7 @@ function bg_syn_update_batch(updates) {
             }
         }
 
-        input.value = nextValue
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        input.dispatchEvent(new Event('change', { bubbles: true }))
-        input.blur()
+        writeInputValue(input, nextValue)
 
         return {
             updated: true,
@@ -1170,6 +1351,7 @@ function bg_syn_update_batch(updates) {
     let updatedCount = 0
     let skippedIdenticalCount = 0
     let failedCount = 0
+    let clearedCompanionCells = new Set()
     safeUpdates.forEach((rawUpdate) => {
         let update = rawUpdate && typeof rawUpdate === 'object' ? rawUpdate : {}
         let score = update.score == null ? '' : String(update.score)
@@ -1202,7 +1384,14 @@ function bg_syn_update_batch(updates) {
                 throw new Error('SCORE_CELL_NOT_FOUND')
             }
 
-            let writeResult = applyScoreValue(targetCell, targetRow, score, colIndex, commentColByScoreCol)
+            let writeResult = applyScoreValue(
+                targetCell,
+                targetRow,
+                score,
+                colIndex,
+                commentColByScoreCol,
+                clearedCompanionCells
+            )
             if (writeResult.updated) {
                 updatedCount++
             } else if (writeResult.skipped_identical) {
@@ -1486,6 +1675,10 @@ function bg_syn_get_score_table_preview(colIndexes) {
         return normalizeDisplayText(commentNode ? commentNode.textContent || '' : '')
     }
 
+    function getCellExcusedState(targetCell) {
+        return Boolean(targetCell && targetCell.querySelector('.cell-flag.excused'))
+    }
+
     function getCellPreviewValue(targetCell, targetRow, targetColIndex, commentColByScoreCol) {
         if (!targetCell) {
             return null
@@ -1493,15 +1686,21 @@ function bg_syn_get_score_table_preview(colIndexes) {
 
         let scoreValue = getCellScoreDisplayValue(targetCell)
         let commentValue = ''
+        let excused = getCellExcusedState(targetCell)
         let commentColIndex = String(commentColByScoreCol[String(targetColIndex).trim()] || '').trim()
         if (commentColIndex && targetRow) {
             let commentCell = targetRow.querySelector(`td[aria-colindex="${commentColIndex}"]`)
             commentValue = getCellCommentDisplayValue(commentCell)
+            excused = excused || getCellExcusedState(commentCell)
         } else {
             commentValue = getCellCommentDisplayValue(targetCell)
         }
 
-        return normalizeDisplayText([scoreValue, commentValue].filter(Boolean).join(' '))
+        return {
+            score: scoreValue,
+            comment: commentValue,
+            excused: excused
+        }
     }
 
     let wantedCols = Array.isArray(colIndexes)

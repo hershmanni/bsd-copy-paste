@@ -1174,21 +1174,8 @@ function getEmptyScoreTablePreviewSummary() {
     }
 }
 
-function normalizeSynergyPreviewCompareValue(value) {
-    let normalized = String(value == null ? '' : value)
-        .replace(/\s+/g, ' ')
-        .trim()
-        .toUpperCase()
-
-    if (!normalized) {
-        return ''
-    }
-
-    return normalized
-        .split(' ')
-        .filter(Boolean)
-        .filter((token) => token !== '!' && token !== '!EX')
-        .join(' ')
+function synergyPreviewValueMatches(currentValue, intendedValue) {
+    return BsdScoreConversion.synergyScoreEntryMatches(currentValue, intendedValue)
 }
 
 function getScoreTableMappedTargetsForCard(card, assignment) {
@@ -1443,7 +1430,6 @@ function buildScoreTableCompareState({
 
             rowState.pasteTargetCount += 1
 
-            let intendedNormalized = normalizeSynergyPreviewCompareValue(result.value)
             let comparedCount = 0
             let matchedCount = 0
 
@@ -1462,7 +1448,7 @@ function buildScoreTableCompareState({
                 }
 
                 comparedCount += 1
-                if (normalizeSynergyPreviewCompareValue(currentRaw) === intendedNormalized) {
+                if (synergyPreviewValueMatches(currentRaw, result.value)) {
                     matchedCount += 1
                 }
             })
@@ -2230,6 +2216,30 @@ function renderScoreTableModalTable() {
     applyScoreTableSearchFilter()
 }
 
+function moveFocusOutsideScoreTableModal(modalEl, returnFocusEl) {
+    if (!modalEl) {
+        return
+    }
+
+    if (
+        returnFocusEl &&
+        returnFocusEl.isConnected &&
+        !modalEl.contains(returnFocusEl) &&
+        typeof returnFocusEl.focus === 'function'
+    ) {
+        try {
+            returnFocusEl.focus({ preventScroll: true })
+        } catch (e) {
+            returnFocusEl.focus()
+        }
+    }
+
+    let activeEl = document.activeElement
+    if (activeEl && modalEl.contains(activeEl) && typeof activeEl.blur === 'function') {
+        activeEl.blur()
+    }
+}
+
 function closeScoreTableModal() {
     let modal = $('#bsd-score-table-modal')
     if (modal.length === 0) {
@@ -2256,13 +2266,8 @@ function closeScoreTableModal() {
     scoreTableState.sortDirection = 'asc'
     scoreTableState.previewRequestId += 1
     scoreTableState.returnFocusEl = null
-    modal.addClass('bsd-hidden').attr('aria-hidden', 'true')
-
-    window.setTimeout(() => {
-        if (returnFocusEl && returnFocusEl.isConnected && typeof returnFocusEl.focus === 'function') {
-            returnFocusEl.focus()
-        }
-    }, 0)
+    moveFocusOutsideScoreTableModal(modal.get(0), returnFocusEl)
+    modal.attr('inert', '').addClass('bsd-hidden').attr('aria-hidden', 'true')
 }
 
 function addScoreTableSyntheticSubmissions(syntheticSubmissions) {
@@ -2421,12 +2426,18 @@ async function openScoreTableModal({
     }
 
     searchEl.val('')
-    modal.removeClass('bsd-hidden').attr('aria-hidden', 'false')
+    modal.removeAttr('inert').attr('aria-hidden', 'false').removeClass('bsd-hidden')
     renderScoreTableModalTable()
 
     window.setTimeout(() => {
         let input = searchEl.get(0)
-        if (input && typeof input.focus === 'function') {
+        if (
+            input &&
+            !modal.hasClass('bsd-hidden') &&
+            modal.attr('aria-hidden') === 'false' &&
+            !modal.is('[inert]') &&
+            typeof input.focus === 'function'
+        ) {
             input.focus()
         }
     }, 0)

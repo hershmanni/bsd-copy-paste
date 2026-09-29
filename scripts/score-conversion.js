@@ -84,6 +84,55 @@
             : errorResult('Value must be a finite number.')
     }
 
+    function normalizeSynergyScoreEntryValue(value) {
+        let tokens = String(value == null ? '' : value)
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toUpperCase()
+            .split(' ')
+            .filter(Boolean)
+            .filter((token) => token !== '!' && token !== '!EX')
+
+        // Synergy stores its Mi comment-code assignment value as a 0.49 score.
+        // That pair is one logical missing value, not a numeric score plus comment.
+        if (tokens.length === 2 && tokens.includes('MI')) {
+            let scoreToken = tokens.find((token) => token !== 'MI')
+            let parsedScore = parseFiniteNumber(scoreToken)
+            if (parsedScore.ok && Math.abs(parsedScore.value - 0.49) < 1e-9) {
+                return 'MI'
+            }
+        }
+
+        return tokens.join(' ')
+    }
+
+    function isMiSentinelScore(value) {
+        let parsedScore = parseFiniteNumber(String(value == null ? '' : value).trim())
+        return parsedScore.ok && Math.abs(parsedScore.value - 0.49) < 1e-9
+    }
+
+    function synergyScoreEntryMatches(currentEntry, intendedValue) {
+        let structuredEntry = isPlainObject(currentEntry)
+        let currentScore = structuredEntry ? currentEntry.score : currentEntry
+        let currentComment = structuredEntry ? currentEntry.comment : ''
+        let currentExcused = structuredEntry && Boolean(currentEntry.excused)
+        let currentValue = structuredEntry
+            ? [currentScore, currentComment, currentExcused ? 'ex' : '']
+                .filter((value) => String(value == null ? '' : value).trim())
+                .join(' ')
+            : currentEntry
+        let currentNormalized = normalizeSynergyScoreEntryValue(currentValue)
+        let intendedNormalized = normalizeSynergyScoreEntryValue(intendedValue)
+
+        // Cmt is shared by every standard under an assignment. A shared Mi alone
+        // does not mean this particular standard has Synergy's stored Mi score.
+        if (structuredEntry && intendedNormalized === 'MI' && !isMiSentinelScore(currentScore)) {
+            return false
+        }
+
+        return currentNormalized === intendedNormalized
+    }
+
     function normalizeRoundUpFrom(value, fallback = 0.5) {
         let parsed = Number(value)
         if (!Number.isFinite(parsed)) {
@@ -654,6 +703,9 @@
         normalizeRoundUpFrom: normalizeRoundUpFrom,
         normalizeMissingPref: normalizeMissingPref,
         parseFiniteNumber: parseFiniteNumber,
+        normalizeSynergyScoreEntryValue: normalizeSynergyScoreEntryValue,
+        isMiSentinelScore: isMiSentinelScore,
+        synergyScoreEntryMatches: synergyScoreEntryMatches,
         normalizeOutcomeName: normalizeOutcomeName,
         ruleMatchesOutcome: ruleMatchesOutcome,
         findMatchingRule: findMatchingRule,

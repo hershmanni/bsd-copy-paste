@@ -197,6 +197,7 @@ test('shared score conversion engine can be loaded repeatedly without replacing 
 })
 
 test('side panel prepares minimal paste payloads and preview uses the same conversion pipeline', () => {
+    let background = read('scripts/background.js')
     let synergy = read('scripts/synergy.js')
     let sidepanel = read('scripts/sidepanel.js')
     assert.ok(sidepanel.includes('BsdScoreConversion.preparePasteRows({'))
@@ -204,6 +205,371 @@ test('side panel prepares minimal paste payloads and preview uses the same conve
     assert.equal(synergy.includes('request.settingsSnapshot'), false)
     assert.ok(sidepanel.includes('updates: updates'))
     assert.ok(synergy.includes('updates.every(isValidPreparedUpdate)'))
+    assert.ok(sidepanel.includes('BsdScoreConversion.synergyScoreEntryMatches(currentValue, intendedValue)'))
+    assert.equal((background.match(/tokens\.includes\('MI'\)/g) || []).length, 2)
+})
+
+test('Synergy injection treats the stored 0.49 plus Mi value as unchanged', async () => {
+    let harness = loadBackgroundHarness()
+    await flushAsyncWork()
+
+    function makeCell(colIndex, scoreValue = '', commentValue = '') {
+        let wrap = {
+            click() {
+                throw new Error('An unchanged value must not open the editor.')
+            },
+            querySelector() {
+                return null
+            }
+        }
+        return {
+            getAttribute(name) {
+                if (name === 'aria-colindex') return String(colIndex)
+                if (name === 'aria-describedby') return `header-${colIndex}`
+                return ''
+            },
+            querySelector(selector) {
+                if (selector === 'div.asgn-cell-wrap') return wrap
+                if (selector === '.asgn-cell .score') return scoreValue ? { textContent: scoreValue } : null
+                if (selector === '.asgn-cell') return { textContent: scoreValue }
+                if (selector === '.cell-flag.cmt-code') return commentValue ? { textContent: commentValue } : null
+                return null
+            }
+        }
+    }
+
+    let scoreCell = makeCell('4', '0.49')
+    let commentCell = makeCell('5', '', 'Mi')
+    let cells = [scoreCell, commentCell]
+    let row = {
+        getAttribute(name) {
+            return name === 'aria-rowindex' ? '1' : ''
+        },
+        querySelector(selector) {
+            if (selector === 'td[aria-colindex]') return scoreCell
+            if (selector === 'span.student-perm-id') return { textContent: 'synthetic-student' }
+            let colMatch = selector.match(/^td\[aria-colindex="(\d+)"\]$/)
+            return colMatch ? cells.find((cell) => cell.getAttribute('aria-colindex') === colMatch[1]) || null : null
+        },
+        querySelectorAll(selector) {
+            return selector === 'td[aria-colindex]' ? cells : []
+        }
+    }
+    let scoreTable = {
+        querySelectorAll(selector) {
+            return selector === 'tr[aria-rowindex]' ? [row] : []
+        },
+        querySelector(selector) {
+            return selector === 'tr[aria-rowindex="1"]' ? row : null
+        }
+    }
+    harness.context.document = {
+        querySelector(selector) {
+            return selector === '.dx-datagrid-rowsview table' ? scoreTable : null
+        },
+        querySelectorAll() {
+            return []
+        }
+    }
+    harness.context.window = { frames: [] }
+
+    let single = vm.runInContext(
+        "bg_syn_update('mi !ex', 'synthetic-student', '1', '4')",
+        harness.context
+    )
+    assert.equal(single.updated, false)
+    assert.equal(single.skipped_identical, true)
+
+    let batch = vm.runInContext(
+        "bg_syn_update_batch([{ score: 'mi !ex', synergy_id: 'synthetic-student', row: '1', col: '4' }])",
+        harness.context
+    )
+    assert.equal(batch.updated_count, 0)
+    assert.equal(batch.skipped_identical_count, 1)
+    assert.equal(batch.failed_count, 0)
+})
+
+test('Synergy injection writes Mi to a blank standard even when the assignment Cmt is already Mi', async () => {
+    let harness = loadBackgroundHarness()
+    await flushAsyncWork()
+
+    function installSyntheticGradebook() {
+        let writes = []
+        class SyntheticEvent {
+            constructor(type, options) {
+                this.type = type
+                this.bubbles = Boolean(options && options.bubbles)
+            }
+        }
+        let ownerDocument = { defaultView: { Event: SyntheticEvent } }
+
+        function makeCell(colIndex, scoreValue = '', commentValue = '') {
+            let input = {
+                value: scoreValue,
+                ownerDocument,
+                dispatchEvent() {},
+                blur() {
+                    writes.push({ col: String(colIndex), value: this.value })
+                }
+            }
+            let inputVisible = false
+            let wrap = {
+                click() {
+                    inputVisible = true
+                },
+                querySelector(selector) {
+                    return selector === 'input' && inputVisible ? input : null
+                }
+            }
+            return {
+                getAttribute(name) {
+                    if (name === 'aria-colindex') return String(colIndex)
+                    if (name === 'aria-describedby') return `header-${colIndex}`
+                    return ''
+                },
+                querySelector(selector) {
+                    if (selector === 'div.asgn-cell-wrap') return wrap
+                    if (selector === '.asgn-cell .score') return scoreValue ? { textContent: scoreValue } : null
+                    if (selector === '.asgn-cell') return { textContent: scoreValue }
+                    if (selector === '.cell-flag.cmt-code') return commentValue ? { textContent: commentValue } : null
+                    return null
+                }
+            }
+        }
+
+        let scoreCell = makeCell('4')
+        let commentCell = makeCell('5', '', 'Mi')
+        let cells = [scoreCell, commentCell]
+        let row = {
+            getAttribute(name) {
+                return name === 'aria-rowindex' ? '1' : ''
+            },
+            querySelector(selector) {
+                if (selector === 'td[aria-colindex]') return scoreCell
+                if (selector === 'span.student-perm-id') return { textContent: 'synthetic-student' }
+                let colMatch = selector.match(/^td\[aria-colindex="(\d+)"\]$/)
+                return colMatch ? cells.find((cell) => cell.getAttribute('aria-colindex') === colMatch[1]) || null : null
+            },
+            querySelectorAll(selector) {
+                return selector === 'td[aria-colindex]' ? cells : []
+            }
+        }
+        let scoreTable = {
+            querySelectorAll(selector) {
+                return selector === 'tr[aria-rowindex]' ? [row] : []
+            },
+            querySelector(selector) {
+                return selector === 'tr[aria-rowindex="1"]' ? row : null
+            }
+        }
+        harness.context.document = {
+            querySelector(selector) {
+                return selector === '.dx-datagrid-rowsview table' ? scoreTable : null
+            },
+            querySelectorAll() {
+                return []
+            }
+        }
+        harness.context.window = { frames: [] }
+        return writes
+    }
+
+    let singleWrites = installSyntheticGradebook()
+    let preview = vm.runInContext("bg_syn_get_score_table_preview(['4'])", harness.context)
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(preview.cellsByStudentId['synthetic-student']['4'])),
+        { score: '', comment: 'Mi', excused: false }
+    )
+
+    let single = vm.runInContext(
+        "bg_syn_update('mi !ex', 'synthetic-student', '1', '4')",
+        harness.context
+    )
+    assert.equal(single.updated, true)
+    assert.equal(single.skipped_identical, false)
+    assert.deepEqual(singleWrites, [{ col: '4', value: 'mi !ex' }])
+
+    let batchWrites = installSyntheticGradebook()
+    let batch = vm.runInContext(
+        "bg_syn_update_batch([{ score: 'mi !ex', synergy_id: 'synthetic-student', row: '1', col: '4' }])",
+        harness.context
+    )
+    assert.equal(batch.updated_count, 1)
+    assert.equal(batch.skipped_identical_count, 0)
+    assert.equal(batch.failed_count, 0)
+    assert.deepEqual(batchWrites, [{ col: '4', value: 'mi !ex' }])
+})
+
+test('Synergy injection clears companion Mi state and does not skip an excused assignment', async () => {
+    let harness = loadBackgroundHarness()
+    await flushAsyncWork()
+
+    function installSyntheticGradebook(options = {}) {
+        let writes = []
+        class SyntheticEvent {
+            constructor(type, options) {
+                this.type = type
+                this.bubbles = Boolean(options && options.bubbles)
+            }
+        }
+        let ownerDocument = { defaultView: { Event: SyntheticEvent } }
+
+        function makeCell(colIndex, scoreValue = '', commentValue = '', excused = false) {
+            let input = {
+                value: scoreValue,
+                ownerDocument,
+                dispatchEvent() {},
+                blur() {
+                    writes.push({ col: String(colIndex), value: this.value })
+                }
+            }
+            let inputVisible = false
+            let wrap = {
+                click() {
+                    inputVisible = true
+                },
+                querySelector(selector) {
+                    return selector === 'input' && inputVisible ? input : null
+                }
+            }
+            return {
+                getAttribute(name) {
+                    if (name === 'aria-colindex') return String(colIndex)
+                    if (name === 'aria-describedby') return `header-${colIndex}`
+                    return ''
+                },
+                querySelector(selector) {
+                    if (selector === 'div.asgn-cell-wrap') return wrap
+                    if (selector === '.asgn-cell .score') return scoreValue ? { textContent: scoreValue } : null
+                    if (selector === '.asgn-cell') return { textContent: scoreValue }
+                    if (selector === '.cell-flag.cmt-code') return commentValue ? { textContent: commentValue } : null
+                    if (selector === '.cell-flag.excused') return excused ? { textContent: 'e' } : null
+                    return null
+                }
+            }
+        }
+
+        function makeHeader(id, templateType, textContent) {
+            return {
+                textContent,
+                getAttribute(name) {
+                    if (name === 'id') return id
+                    if (name === 'rowspan' || name === 'colspan') return '1'
+                    if (name === 'aria-label') return `Column ${textContent}`
+                    return ''
+                },
+                querySelector(selector) {
+                    if (selector === '[data-options*="dxTemplate"]') {
+                        return {
+                            getAttribute(name) {
+                                return name === 'data-options' ? `dxTemplate: { name: '${templateType}' }` : ''
+                            }
+                        }
+                    }
+                    return null
+                }
+            }
+        }
+
+        let scoreCell = makeCell('4', options.scoreValue == null ? '0.49' : options.scoreValue)
+        let commentCell = makeCell('5', '', options.commentValue || '', Boolean(options.excused))
+        let cells = [scoreCell, commentCell]
+        let scoreHeader = makeHeader('header-4', 'standardsHeaderTemplate', 'Synthetic standard')
+        let commentHeader = makeHeader('header-5', 'assignmentHeaderNoScoreEntryTemplate', 'Cmt')
+        let bandHeader = makeHeader('band-header', '', 'Synthetic assignment')
+        bandHeader.getAttribute = function (name) {
+            if (name === 'rowspan') return '1'
+            if (name === 'colspan') return '2'
+            return ''
+        }
+        let headerRows = [
+            {
+                querySelectorAll(selector) {
+                    return selector === 'td[role="columnheader"]' ? [bandHeader] : []
+                }
+            },
+            {
+                querySelectorAll(selector) {
+                    return selector === 'td[role="columnheader"][id]' ? [scoreHeader, commentHeader] : []
+                }
+            }
+        ]
+        let row = {
+            getAttribute(name) {
+                return name === 'aria-rowindex' ? '1' : ''
+            },
+            querySelector(selector) {
+                if (selector === 'td[aria-colindex]') return scoreCell
+                if (selector === 'span.student-perm-id') return { textContent: 'synthetic-student' }
+                let colMatch = selector.match(/^td\[aria-colindex="(\d+)"\]$/)
+                return colMatch ? cells.find((cell) => cell.getAttribute('aria-colindex') === colMatch[1]) || null : null
+            },
+            querySelectorAll(selector) {
+                return selector === 'td[aria-colindex]' ? cells : []
+            }
+        }
+        let scoreTable = {
+            querySelectorAll(selector) {
+                return selector === 'tr[aria-rowindex]' ? [row] : []
+            },
+            querySelector(selector) {
+                return selector === 'tr[aria-rowindex="1"]' ? row : null
+            }
+        }
+        harness.context.document = {
+            querySelector(selector) {
+                return selector === '.dx-datagrid-rowsview table' ? scoreTable : null
+            },
+            querySelectorAll(selector) {
+                if (selector === '.dx-datagrid-headers table tr') return headerRows
+                if (selector === '.dx-datagrid-headers table td[role="columnheader"][id]') {
+                    return [scoreHeader, commentHeader]
+                }
+                return []
+            }
+        }
+        harness.context.window = { frames: [] }
+        return writes
+    }
+
+    let singleWrites = installSyntheticGradebook()
+    let single = vm.runInContext(
+        "bg_syn_update('E ! !ex', 'synthetic-student', '1', '4')",
+        harness.context
+    )
+    assert.equal(single.updated, true)
+    assert.deepEqual(singleWrites, [
+        { col: '5', value: '! !ex' },
+        { col: '4', value: 'E ! !ex' }
+    ])
+
+    let batchWrites = installSyntheticGradebook()
+    let batch = vm.runInContext(
+        "bg_syn_update_batch([{ score: 'E ! !ex', synergy_id: 'synthetic-student', row: '1', col: '4' }])",
+        harness.context
+    )
+    assert.equal(batch.updated_count, 1)
+    assert.equal(batch.failed_count, 0)
+    assert.deepEqual(batchWrites, [
+        { col: '5', value: '! !ex' },
+        { col: '4', value: 'E ! !ex' }
+    ])
+
+    let excusedWrites = installSyntheticGradebook({ scoreValue: 'E', excused: true })
+    let preview = vm.runInContext("bg_syn_get_score_table_preview(['4'])", harness.context)
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(preview.cellsByStudentId['synthetic-student']['4'])),
+        { score: 'E', comment: '', excused: true }
+    )
+
+    let excusedBatch = vm.runInContext(
+        "bg_syn_update_batch([{ score: 'E ! !ex', synergy_id: 'synthetic-student', row: '1', col: '4' }])",
+        harness.context
+    )
+    assert.equal(excusedBatch.updated_count, 1)
+    assert.equal(excusedBatch.skipped_identical_count, 0)
+    assert.equal(excusedBatch.failed_count, 0)
+    assert.deepEqual(excusedWrites, [{ col: '4', value: 'E ! !ex' }])
 })
 
 test('score table shows the prepared Synergy score for mapped students', () => {
@@ -218,6 +584,27 @@ test('score table shows the prepared Synergy score for mapped students', () => {
     assert.ok(sidepanel.includes("pasteValue: result.status === 'paste'"))
     assert.ok(sidepanelHtml.includes('Canvas or Synergy score'))
     assert.ok(sidepanelStyles.includes('.bsd-score-table-synergy-score-error'))
+})
+
+test('score table modal moves focus out before becoming hidden', () => {
+    let sidepanel = read('scripts/sidepanel.js')
+    let sidepanelHtml = read('sidepanel.html')
+    let closeStart = sidepanel.indexOf('function closeScoreTableModal()')
+    let closeEnd = sidepanel.indexOf('\nfunction addScoreTableSyntheticSubmissions', closeStart)
+    let closeSource = sidepanel.slice(closeStart, closeEnd)
+
+    assert.notEqual(closeStart, -1)
+    assert.notEqual(closeEnd, -1)
+    assertOrder(
+        closeSource,
+        'moveFocusOutsideScoreTableModal(modal.get(0), returnFocusEl)',
+        "modal.attr('inert', '').addClass('bsd-hidden').attr('aria-hidden', 'true')",
+        'score table modal close sequence'
+    )
+    assert.ok(sidepanel.includes("modal.removeAttr('inert').attr('aria-hidden', 'false').removeClass('bsd-hidden')"))
+    assert.ok(sidepanel.includes("!modal.hasClass('bsd-hidden')"))
+    assert.ok(sidepanel.includes("!modal.is('[inert]')"))
+    assert.ok(sidepanelHtml.includes('id="bsd-score-table-modal" class="bsd-score-table-modal bsd-hidden" aria-hidden="true" inert'))
 })
 
 test('Assignment Helper reuses the score table with planned and comparable targets separated', () => {
@@ -377,6 +764,104 @@ test('Settings autosaves valid changes and exposes only Comment or Skip for miss
     assert.ok(background.includes("await chrome.storage.sync.set({ missingPref: 'skip' })"))
 })
 
+test('Synergy eligibility monitor ignores transient gradebook DOM gaps', async () => {
+    let now = 0
+    let nextTimerId = 0
+    let timers = []
+    let observerCallbacks = []
+    let messages = []
+    let titleAvailable = true
+
+    function setFakeTimeout(callback, delay = 0) {
+        let timer = {
+            id: ++nextTimerId,
+            due: now + Math.max(0, Number(delay) || 0),
+            callback
+        }
+        timers.push(timer)
+        return timer.id
+    }
+
+    async function runNextTimer() {
+        timers.sort((left, right) => left.due - right.due || left.id - right.id)
+        let timer = timers.shift()
+        assert.ok(timer, 'Expected a scheduled eligibility check.')
+        now = timer.due
+        await timer.callback()
+        await Promise.resolve()
+    }
+
+    class SyntheticMutationObserver {
+        constructor(callback) {
+            this.callback = callback
+            observerCallbacks.push(callback)
+        }
+        observe() {}
+        disconnect() {}
+    }
+
+    class SyntheticDate extends Date {
+        static now() {
+            return now
+        }
+    }
+
+    let documentElement = {}
+    let document = {
+        documentElement,
+        body: {},
+        querySelector(selector) {
+            if (selector === 'div.PageTitle' && titleAvailable) {
+                return { textContent: 'Grade Book', parentElement: documentElement }
+            }
+            return null
+        },
+        addEventListener() {}
+    }
+    let runtimeMessage = createChromeEvent()
+    let context = vm.createContext({
+        chrome: {
+            runtime: {
+                onMessage: runtimeMessage,
+                async sendMessage(message) {
+                    messages.push({ ...message })
+                    return { ok: true }
+                }
+            }
+        },
+        console: { log() {}, warn() {} },
+        Date: SyntheticDate,
+        document,
+        MutationObserver: SyntheticMutationObserver,
+        setTimeout: setFakeTimeout,
+        window: {
+            location: { href: 'https://synergy.beaverton.k12.or.us/POV_TXP_MAIN.aspx' },
+            frames: [],
+            setTimeout: setFakeTimeout,
+            addEventListener() {}
+        }
+    })
+
+    vm.runInContext(read('scripts/synergy.js'), context, { filename: 'scripts/synergy.js' })
+    await runNextTimer()
+    assert.deepEqual(messages.map((message) => message.eligible), [true])
+
+    titleAvailable = false
+    observerCallbacks[0]()
+    await runNextTimer()
+    assert.deepEqual(messages.map((message) => message.eligible), [true])
+
+    titleAvailable = true
+    await runNextTimer()
+    assert.deepEqual(messages.map((message) => message.eligible), [true])
+
+    titleAvailable = false
+    observerCallbacks[0]()
+    await runNextTimer()
+    await runNextTimer()
+    assert.deepEqual(messages.map((message) => message.eligible), [true, false])
+})
+
 test('side panel lifecycle is tab-specific, restores across tab changes, and migrates legacy settings', async () => {
     let syncStore = { missingPref: 'score' }
     let harness = loadBackgroundHarness({ syncStore })
@@ -414,6 +899,9 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.ok(harness.calls.popups.some((options) => options.tabId === synergyTab.id && options.popup === ''))
 
     await harness.events.sidePanelOpened.listeners[0]({ windowId: 7, tabId: synergyTab.id })
+    await harness.chrome.storage.session.set({
+        'gradeSync.private.v1.catalog': { generation: 0, courseIds: ['synthetic-course'] }
+    })
     let eligibilityResponse = await new Promise((resolve) => {
         let keepChannelOpen = harness.events.runtimeMessage.listeners[0]({
             from: 'synergy.js',
@@ -427,7 +915,13 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.equal(Object.keys(eligibilityResponse).length, 1)
     assert.ok(harness.calls.closed.some((options) => options.tabId === synergyTab.id))
     assert.ok(harness.calls.panelOptions.some((options) => options.tabId === synergyTab.id && options.enabled === false))
+    assert.equal(harness.sessionStore['gradeSync.panel.open.7'], synergyTab.id)
+    assert.ok(harness.sessionStore['gradeSync.private.v1.catalog'])
+
+    await harness.events.sidePanelClosed.listeners[0]({ windowId: 7, tabId: synergyTab.id })
     assert.equal(harness.sessionStore['gradeSync.panel.open.7'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.catalog'], undefined)
+    assert.equal(harness.sessionStore['gradeSync.private.v1.generation'], 1)
 
     let manifest = JSON.parse(read('manifest.json'))
     assert.equal(manifest.minimum_chrome_version, '141')
@@ -437,6 +931,7 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.ok(synergy.includes("docs[i].querySelector('div.PageTitle')"))
     assert.equal(synergy.includes("$(docs[i]).find('div.PageTitle')"), false)
     assert.ok(synergy.includes('new MutationObserver(scheduleEligibilityCheck)'))
+    assert.ok(synergy.includes('const ineligibleStabilityMs = 1000'))
     assert.ok(synergy.includes("title: 'gradebook_eligibility_changed'"))
 })
 

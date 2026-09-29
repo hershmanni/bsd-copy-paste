@@ -256,6 +256,44 @@ test('strict numeric parsing rejects coercive and non-finite values', () => {
     })
 })
 
+test('Synergy missing-mark sentinel score compares as the Mi comment value', () => {
+    assert.equal(scoreConversion.normalizeSynergyScoreEntryValue('0.49 Mi'), 'MI')
+    assert.equal(scoreConversion.normalizeSynergyScoreEntryValue('.490 MI !ex'), 'MI')
+    assert.equal(scoreConversion.normalizeSynergyScoreEntryValue('mi !ex'), 'MI')
+    assert.equal(scoreConversion.normalizeSynergyScoreEntryValue('0.49 La'), '0.49 LA')
+    assert.equal(scoreConversion.normalizeSynergyScoreEntryValue('0.5 Mi'), '0.5 MI')
+})
+
+test('Synergy Mi comparison requires the target standard to contain the sentinel score', () => {
+    assert.equal(
+        scoreConversion.synergyScoreEntryMatches({ score: '0.49', comment: 'Mi' }, 'mi !ex'),
+        true
+    )
+    assert.equal(
+        scoreConversion.synergyScoreEntryMatches({ score: '', comment: 'Mi' }, 'mi !ex'),
+        false
+    )
+    assert.equal(
+        scoreConversion.synergyScoreEntryMatches({ score: 'E', comment: 'La' }, 'E La !ex'),
+        true
+    )
+})
+
+test('Synergy comparison includes the assignment excused state', () => {
+    assert.equal(
+        scoreConversion.synergyScoreEntryMatches({ score: 'E', comment: '', excused: true }, 'E ! !ex'),
+        false
+    )
+    assert.equal(
+        scoreConversion.synergyScoreEntryMatches({ score: '', comment: '', excused: true }, '! ex'),
+        true
+    )
+    assert.equal(
+        scoreConversion.synergyScoreEntryMatches({ score: '', comment: '', excused: false }, '! ex'),
+        false
+    )
+})
+
 test('invalid configuration blocks snapshots while missing and empty config remain distinct', () => {
     let missing = scoreConversion.createSettingsSnapshot({}, { configPresent: false })
     assert.equal(missing.ok, true)
