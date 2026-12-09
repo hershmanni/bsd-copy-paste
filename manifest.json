@@ -24,7 +24,7 @@
   "permissions": ["scripting", "storage", "tabs", "sidePanel"],
   "host_permissions": ["https://*.instructure.com/*", "https://synergy.beaverton.k12.or.us/*", "https://syntrn.beaverton.k12.or.us/*"],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; connect-src https://*.instructure.com"
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src https://*.instructure.com https://raw.githubusercontent.com/hershmanni/bsd-copy-paste/main/latest.json"
   },
    "content_scripts": [
   {

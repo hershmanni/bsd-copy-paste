@@ -32,6 +32,34 @@
     margin-bottom: 8px;
 }
 
+.bsd-release-check {
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border: 1px solid #354454;
+    border-radius: 6px;
+    color: #d9eeff;
+    line-height: 1.4;
+}
+
+#bsd-tester-downloads:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+}
+
+#bsd-update-status:not(:empty),
+#bsd-tester-downloads:not([hidden]) {
+    margin-top: 6px;
+}
+
+#bsd-update-status.bsd-update-error {
+    color: #ffd1cf;
+}
+
+#bsd-tester-downloads:not([hidden]) {
+    display: inline-block;
+    color: #b4f7fe;
+}
+
 #bsd-sidepanel .bsd-settings-icon-button {
     display: inline-flex;
     width: 28px;

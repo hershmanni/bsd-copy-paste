@@ -13,6 +13,14 @@ The default rule, “BSD Skills for Success Grading Conversions,” matches outc
 
 When no rule matches, the existing decimal-rounding preference is used. Missing or blank Canvas scores—and unmatched scores that round to zero—can either be skipped or entered as the comment `Mi`.
 
+## Tester releases
+
+The side panel checks for updates when it opens and shows the installed version, latest tester version, and when the release ZIP was last modified. If an update is available, **Get newest version!** opens the shared Drive folder.
+
+1. Set the release version in `manifest.json` and run `./get-zip.sh` with Node.js installed. The script writes `bsd-grade-sync-<version>.zip` and `latest.json` to the directory above the repository. The metadata takes its version from the manifest and its UTC modification time from the generated ZIP.
+2. Upload the ZIP to the [tester downloads folder](https://drive.google.com/drive/folders/1BzFM2imQOSoB5kY9cu1thTgJRPY2mOph).
+3. Copy the generated `latest.json` to the repository root and publish it to the public `main` branch of `hershmanni/bsd-copy-paste`. Publish the metadata after the ZIP is available in Drive. The checker reads [this public metadata URL](https://raw.githubusercontent.com/hershmanni/bsd-copy-paste/main/latest.json).
+
 # Active Development
 
 1. Changes to support docs

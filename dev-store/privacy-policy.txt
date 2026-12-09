@@ -1,6 +1,6 @@
 Privacy Policy for BSD Grade Sync
 
-Last updated: September 27, 2026
+Last updated December 9, 2026
 
 What data BSD Grade Sync handles
 
@@ -19,7 +19,9 @@ How the data is used and transmitted
 
 Canvas course, roster, assignment, submission, and rubric-score data is requested only from the educator's selected HTTPS Canvas tenant. Synergy gradebook content is read to identify matching students and destination cells. Scores are sent to Synergy only when the educator requests a transfer. Each extension transfer message is limited to a one-operation identifier, current Synergy course and destination-column identity, and final score updates keyed by Synergy student identifier. Student names, Canvas identifiers, rubric assessments, and conversion settings are not included in that transfer message.
 
-BSD Grade Sync does not send student data to an extension-owned server, advertising service, or analytics service. Data is exchanged only with Canvas and Synergy as necessary for the educator-requested workflow. Non-student score-conversion and missing-score preferences may be transmitted by Chrome Sync according to the educator's Chrome account and browser settings.
+BSD Grade Sync does not send student data to an extension-owned server, advertising service, or analytics service. Grade-transfer data is exchanged with Canvas and Synergy as necessary for the educator-requested workflow. Non-student score-conversion and missing-score preferences may be transmitted by Chrome Sync according to the educator's Chrome account and browser settings.
+
+When the side panel opens, the extension retrieves public release metadata from GitHub without sending account credentials, educational records, or the installed version. It compares versions on the device and shows a link to the shared Drive folder if an update is available.
 
 What data is stored and for how long
 
@@ -33,7 +35,7 @@ Legacy versions may have placed private cache data in persistent extension stora
 
 Encryption and access controls
 
-Data transmitted between the extension and Canvas or Synergy is encrypted in transit using HTTPS/TLS. The extension rejects non-HTTPS Canvas addresses and limits communication to the Canvas and Synergy hosts declared by the extension.
+Data transmitted between the extension and Canvas or Synergy is encrypted in transit using HTTPS/TLS. The extension rejects non-HTTPS Canvas addresses. The tester update check also uses HTTPS.
 
 BSD Grade Sync does not apply separate application-level encryption to data stored by Chrome. Private educational data is instead kept only in Chrome's in-memory session storage, and the extension restricts its Chrome storage areas to trusted extension contexts. Student records are not written to persistent local or synchronized storage. Persistent mappings and preferences may receive additional device, profile, or Chrome Sync protections configured by Chrome, the operating system, the educator, or the educator's organization; BSD Grade Sync does not control or guarantee those protections.
 
