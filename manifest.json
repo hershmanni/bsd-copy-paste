@@ -1,6 +1,6 @@
 {
   "name": "BSD Grade Sync",
-  "version": "1.215",
+  "version": "1.216",
   "manifest_version": 3,
   "minimum_chrome_version": "141",
   "description": "Copy grades from Canvas to Synergy!",

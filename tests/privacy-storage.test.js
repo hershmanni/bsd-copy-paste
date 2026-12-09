@@ -203,7 +203,7 @@ test('extension wiring excludes legacy popup assets and persistent student cache
     let sidepanelHtml = read('sidepanel.html')
     let zipScript = read('get-zip.sh')
 
-    assert.equal(manifest.version, '1.215')
+    assert.equal(manifest.version, '1.216')
     assert.equal(manifest.permissions.includes('unlimitedStorage'), false)
     assert.equal(manifest.action.default_popup, 'popup_info.html')
     assert.deepEqual(manifest.host_permissions.filter((value) => value.includes('instructure.com')), [

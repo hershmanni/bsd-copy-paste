@@ -4,6 +4,11 @@ User-facing release notes reconstructed from manifest history in this repo.
 
 Versions `1.206` and `1.207` do not appear in git history.
 
+## 1.216 - 2026-12-09
+
+- Check for tester updates when the side panel opens and link to the Drive folder when a newer version is available.
+- Generate `latest.json` alongside the release ZIP with the version and ZIP modification time.
+
 ## 1.215 - 2026-09-28
 
 - Keep mappings and fetched records available through transient Synergy gradebook refreshes, clearing private session records only after the final Grade Sync side panel actually closes.

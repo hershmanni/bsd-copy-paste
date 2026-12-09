@@ -5,7 +5,7 @@ Last updated December 9, 2026.
 ## Listing
 
 - Name: BSD Grade Sync.
-- Current manifest version: `1.215`.
+- Current manifest version: `1.216`.
 - Short description: Copy grades from Canvas to Synergy!
 - Single purpose: Help Beaverton School District educators review, convert, and transfer Canvas assignment and rubric scores into the corresponding Synergy gradebook cells.
 - The side panel shows the installed version and automatically checks for a newer Drive release when it opens.
@@ -28,7 +28,7 @@ Public support and privacy-policy URLs still require verification. Explicit host
 
 ## Version history
 
-- Pending tester release — December 9, 2026 — Added a side panel update check for newer Drive ZIP releases and generation of release metadata alongside the ZIP.
+- `1.216` — December 9, 2026 — Added a side panel update check for newer Drive ZIP releases and generation of release metadata alongside the ZIP.
 - `1.215` — September 28, 2026 — Stabilized mapping and fetched-record retention during transient Synergy refreshes, corrected transfers for Synergy's stored `Mi` missing-mark score across standards, ensured stale excused status is detected and cleared when Canvas no longer marks the assignment excused, and improved keyboard focus when closing score review.
 - `1.214` — September 27, 2026 — Added final-panel private-cache deletion, minimized one-operation paste payloads, renamed internal privacy storage namespaces, and strengthened destination/student validation.
 - `1.213` — September 17, 2026 — Moved private Canvas/student records to session-only storage, secured Canvas transport and extension messages, added explicit private-data clearing, removed `unlimitedStorage`, and removed unused legacy popup/DataTables assets.
