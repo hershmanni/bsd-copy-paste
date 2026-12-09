@@ -2,6 +2,7 @@ const testerReleaseUrl = 'https://raw.githubusercontent.com/hershmanni/bsd-copy-
 const installedVersion = chrome.runtime.getManifest().version
 const updateStatus = document.getElementById('bsd-update-status')
 const testerDownloads = document.getElementById('bsd-tester-downloads')
+let releaseCheckInProgress = false
 
 document.getElementById('bsd-installed-version').textContent = installedVersion
 
@@ -24,6 +25,11 @@ function compareReleaseVersions(first, second) {
 }
 
 async function checkForTesterUpdate() {
+    if (releaseCheckInProgress) {
+        return
+    }
+    releaseCheckInProgress = true
+    updateStatus.classList.remove('bsd-update-error')
     updateStatus.textContent = 'Checking for updates…'
 
     try {
@@ -46,19 +52,35 @@ async function checkForTesterUpdate() {
         }
 
         const comparison = compareReleaseVersions(latest, installedVersion.split('.').map(Number))
+        testerDownloads.hidden = comparison <= 0
         let message = 'Up to date.'
         if (comparison > 0) {
             message = 'Update available.'
-            testerDownloads.hidden = false
         } else if (comparison < 0) {
             message = 'Your installed version is newer.'
         }
         const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(modifiedAt)
         updateStatus.textContent = `${message} Latest tester version ${version}. ZIP last modified ${date}.`
     } catch {
+        testerDownloads.hidden = true
         updateStatus.classList.add('bsd-update-error')
         updateStatus.textContent = 'Couldn’t check for updates.'
+    } finally {
+        releaseCheckInProgress = false
     }
 }
 
-checkForTesterUpdate()
+// A new document can miss its open event. Give Chrome a chance to deliver it first.
+const initialReleaseCheck = setTimeout(checkForTesterUpdate, 250)
+
+chrome.sidePanel.onOpened.addListener(async ({ windowId, tabId }) => {
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+        if (document.visibilityState === 'visible' && tab?.windowId === windowId && (tabId == null || tab.id === tabId)) {
+            clearTimeout(initialReleaseCheck)
+            await checkForTesterUpdate()
+        }
+    } catch {
+        // The panel's window can close during the tab lookup.
+    }
+})

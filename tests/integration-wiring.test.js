@@ -935,6 +935,96 @@ test('side panel lifecycle is tab-specific, restores across tab changes, and mig
     assert.ok(synergy.includes("title: 'gradebook_eligibility_changed'"))
 })
 
+test('tester release metadata is checked again when the visible panel reopens', async () => {
+    const onOpened = createChromeEvent()
+    const statusClasses = new Set()
+    const installed = {}
+    const status = {
+        classList: {
+            add: value => statusClasses.add(value),
+            remove: value => statusClasses.delete(value)
+        }
+    }
+    const downloads = { hidden: true }
+    const elements = {
+        'bsd-installed-version': installed,
+        'bsd-update-status': status,
+        'bsd-tester-downloads': downloads
+    }
+    const document = {
+        visibilityState: 'visible',
+        getElementById: id => elements[id]
+    }
+    let finishInitialRequest
+    const initialRequest = new Promise(resolve => { finishInitialRequest = resolve })
+    let initialCheck
+    let requests = 0
+    let latest = '1.217'
+
+    vm.runInNewContext(read('scripts/release-check.js'), {
+        chrome: {
+            runtime: { getManifest: () => ({ version: '1.217' }) },
+            sidePanel: { onOpened },
+            tabs: { query: async () => [{ windowId: 7, id: 11 }] }
+        },
+        document,
+        AbortSignal,
+        setTimeout(callback) {
+            initialCheck = callback
+            return 1
+        },
+        clearTimeout() {
+            initialCheck = null
+        },
+        async fetch() {
+            requests += 1
+            if (requests === 1) {
+                await initialRequest
+            }
+            return {
+                ok: latest !== null,
+                json: async () => ({ version: latest, modifiedTime: '2026-12-09T20:00:00Z' })
+            }
+        }
+    })
+
+    const [open] = onOpened.listeners
+    assert.equal(installed.textContent, '1.217')
+    assert.equal(typeof initialCheck, 'function')
+    const firstOpen = open({ windowId: 7, tabId: 11 })
+    await flushAsyncWork()
+    assert.equal(initialCheck, null)
+    await open({ windowId: 7, tabId: 11 })
+    assert.equal(requests, 1)
+    finishInitialRequest()
+    await firstOpen
+    assert.match(status.textContent, /^Up to date\./)
+    assert.equal(downloads.hidden, true)
+
+    latest = '1.218'
+    await open({ windowId: 8, tabId: 11 })
+    await open({ windowId: 7, tabId: 12 })
+    document.visibilityState = 'hidden'
+    await open({ windowId: 7, tabId: 11 })
+    assert.equal(requests, 1)
+    document.visibilityState = 'visible'
+
+    await open({ windowId: 7, tabId: 11 })
+    assert.equal(requests, 2)
+    assert.match(status.textContent, /^Update available\. Latest tester version 1\.218\./)
+    assert.equal(downloads.hidden, false)
+
+    latest = null
+    await open({ windowId: 7, tabId: 11 })
+    assert.equal(downloads.hidden, true)
+    assert.equal(statusClasses.has('bsd-update-error'), true)
+
+    latest = '1.217'
+    await open({ windowId: 7 })
+    assert.match(status.textContent, /^Up to date\./)
+    assert.equal(statusClasses.has('bsd-update-error'), false)
+})
+
 test('legacy behavior-target conversion identifiers are absent from executable sources', () => {
     let obsoleteTargetMarker = ['B', 'L', 'T'].join('')
     let obsoleteConverterName = ['use', 'cgr'].join('_')

@@ -4,6 +4,10 @@ User-facing release notes reconstructed from manifest history in this repo.
 
 Versions `1.206` and `1.207` do not appear in git history.
 
+## 1.218 - 2026-12-09
+
+- Recheck for tester updates each time the side panel opens, including when Chrome reuses the panel.
+
 ## 1.216 - 2026-12-09
 
 - Check for tester updates when the side panel opens and link to the Drive folder when a newer version is available.
